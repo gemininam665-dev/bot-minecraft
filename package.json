@@ -1,0 +1,25 @@
+{
+  "name": "bot-minecraft",
+  "version": "1.0.0",
+  "description": "Minecraft bot platform with Mineflayer (up to 26.3), web scripting and Firebase Google login",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "postinstall": "node scripts/patch-26.3.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "firebase-admin": "^12.3.0",
+    "mineflayer": "github:suisarbre/mineflayer#ad4af12611fd55309bb387b2b416212bffb0eddf",
+    "mineflayer-pathfinder": "^2.4.5",
+    "socket.io": "^4.7.5"
+  },
+  "overrides": {
+    "minecraft-protocol": "github:suisarbre/node-minecraft-protocol#3473413d32ee09af55aa77579000391be3bb9753",
+    "prismarine-chunk": "github:suisarbre/prismarine-chunk#a96fd7050163b5ae3cbce240deab453a03cd3bc2",
+    "prismarine-physics": "github:PrismarineJS/prismarine-physics#1667e81126f6bc372510b8a60d429948c7cdfe4e"
+  }
+}

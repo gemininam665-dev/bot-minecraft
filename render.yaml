@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: bot-minecraft
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: FIREBASE_WEB_CONFIG
+        sync: false

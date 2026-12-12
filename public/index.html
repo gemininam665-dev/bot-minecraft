@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Bot Minecraft — Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#090b10;--surface:#111520;--surface2:#171c2b;--border:#232a3d;
+  --text:#eef2ff;--muted:#8b95b0;--primary:#22c55e;--primary-hover:#16a34a;
+  --accent:#6366f1;--danger:#ef4444;--warn:#f59e0b;--radius:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100dvh;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+.hide{display:none!important}
+
+#splash,#login{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 20% 20%,rgba(34,197,94,.12),transparent 45%),radial-gradient(circle at 80% 80%,rgba(99,102,241,.12),transparent 45%),var(--bg)}
+.auth-card{width:100%;max-width:380px;background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:32px 24px;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(135deg,#22c55e,#10b981);display:grid;place-items:center;font-size:28px;margin:0 auto 16px;box-shadow:0 10px 25px rgba(34,197,94,.3)}
+.auth-card h1{font-size:22px;font-weight:700;margin-bottom:8px}
+.auth-card p{color:var(--muted);font-size:14px;line-height:1.5;margin-bottom:24px}
+.btn-google{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#111;border:none;border-radius:12px;padding:13px 16px;font-weight:600;font-size:15px;cursor:pointer}
+.spinner{width:34px;height:34px;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite;margin:0 auto 12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+#app{display:flex;flex-direction:column;min-height:100dvh}
+.topbar{position:sticky;top:0;z-index:25;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;background:rgba(17,21,32,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
+.user-box{display:flex;align-items:center;gap:10px;min-width:0}
+.avatar{width:36px;height:36px;border-radius:50%;object-fit:cover;border:2px solid var(--primary);flex-shrink:0}
+.avatar-fallback{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--accent),#8b5cf6);display:grid;place-items:center;font-weight:700;font-size:14px;flex-shrink:0}
+.user-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.user-sub{font-size:11px;color:var(--muted)}
+.btn-icon{background:var(--surface2);border:1px solid var(--border);color:var(--muted);border-radius:10px;padding:7px 12px;font-size:12.5px;font-weight:500;cursor:pointer}
+.btn-icon:hover{color:var(--text);border-color:#38425e}
+
+/* Bot Slot Switcher */
+.slot-bar{display:flex;gap:8px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border);overflow-x:auto}
+.slot-btn{flex:1;min-width:96px;display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 12px;border-radius:11px;border:1px solid var(--border);background:var(--surface2);color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;transition:.15s}
+.slot-btn.active{border-color:var(--primary);background:rgba(34,197,94,.12);color:var(--text)}
+.dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex-shrink:0}
+.dot.online{background:var(--primary);box-shadow:0 0 8px var(--primary)}
+.dot.connecting{background:var(--warn);animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+.shell{display:flex;flex:1;min-height:0}
+.sidebar{display:none;width:220px;background:var(--surface);border-right:1px solid var(--border);padding:16px 12px;flex-direction:column;gap:6px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:11px;border:none;background:transparent;color:var(--muted);font-size:14px;font-weight:500;cursor:pointer;text-align:left}
+.nav-item:hover{background:var(--surface2);color:var(--text)}
+.nav-item.active{background:rgba(34,197,94,.14);color:var(--primary);font-weight:600}
+
+.main{flex:1;padding:16px 16px 90px;max-width:940px;width:100%;margin:0 auto}
+.tab-panel{display:none;animation:fade .16s ease}
+.tab-panel.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+.section-title{font-size:18px;font-weight:700;margin-bottom:4px}
+.section-sub{font-size:13px;color:var(--muted);margin-bottom:14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+.card-title{font-size:14px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(max-width:560px){.grid2{grid-template-columns:1fr}}
+
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
+.field label{font-size:11.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+.input{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:14px;outline:none}
+.input:focus{border-color:var(--primary)}
+
+.btn-row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:none;border-radius:11px;padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer;transition:.12s}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn-primary{background:var(--primary);color:#052e16}
+.btn-danger{background:rgba(239,68,68,.15);color:#fca5a5;border:1px solid rgba(239,68,68,.35)}
+.btn-secondary{background:var(--surface2);color:var(--text);border:1px solid var(--border)}
+.btn-flex{flex:1}
+
+/* Toggle Switches */
+.toggle-row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)}
+.toggle-row:last-child{border-bottom:none}
+.toggle-info b{display:block;font-size:14px}
+.toggle-info span{font-size:12px;color:var(--muted)}
+.switch{position:relative;width:44px;height:24px;flex-shrink:0}
+.switch input{opacity:0;width:0;height:0}
+.slider{position:absolute;inset:0;background:#2b3349;border-radius:99px;cursor:pointer;transition:.2s}
+.slider:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+.slider{background:var(--primary)}
+.switch input:checked+.slider:before{transform:translateX(20px)}
+
+/* Stats & Players */
+.stat-box{background:var(--surface2);border:1px solid var(--border);border-radius:11px;padding:10px;text-align:center}
+.stat-val{font-size:16px;font-weight:700;margin-top:2px}
+.stat-lbl{font-size:11px;color:var(--muted)}
+.player-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.pchip{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:4px 9px;font-size:12px}
+
+/* D-Pad */
+.dpad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,54px);gap:8px;justify-content:center;margin:8px auto;user-select:none}
+.dpad-btn{background:var(--surface2);border:1px solid var(--border);border-radius:12px;font-size:18px;font-weight:700;cursor:pointer;display:grid;place-items:center;touch-action:none}
+.dpad-btn:active,.dpad-btn.held{background:var(--primary);color:#052e16;border-color:var(--primary)}
+
+/* Inventory */
+.inv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:8px}
+.inv-item{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.inv-name{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Editor & Console */
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.chip{background:var(--surface2);border:1px solid var(--border);color:var(--muted);border-radius:99px;padding:6px 12px;font-size:12px;cursor:pointer}
+.editor{width:100%;min-height:280px;background:#0b0e16;border:1px solid var(--border);border-radius:12px;padding:12px;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.55;color:#e2e8f0;resize:vertical;outline:none}
+.console-box{background:#07090e;border:1px solid var(--border);border-radius:12px;height:340px;overflow-y:auto;padding:12px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.log-line{margin-bottom:4px;color:#cbd5e1}
+.log-time{color:#475569;margin-right:6px}
+.log-err{color:#f87171}.log-ok{color:#4ade80}
+.chat-bar{display:flex;gap:8px;margin-top:10px}
+
+.bar-wrap{height:10px;background:var(--surface2);border-radius:99px;overflow:hidden;margin:8px 0 4px}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--primary),var(--accent));width:0%;transition:.3s}
+.file-list{display:flex;flex-direction:column;gap:8px}
+.file-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;background:var(--surface2);border:1px solid var(--border);border-radius:11px}
+
+.bottom-nav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:grid;grid-template-columns:repeat(5,1fr);background:rgba(17,21,32,.96);backdrop-filter:blur(12px);border-top:1px solid var(--border);padding:6px 2px calc(6px + env(safe-area-inset-bottom))}
+.bnav-btn{display:flex;flex-direction:column;align-items:center;gap:2px;border:none;background:transparent;color:var(--muted);font-size:10.5px;font-weight:500;padding:5px 2px;cursor:pointer}
+.bnav-btn span.ico{font-size:17px;line-height:1}
+.bnav-btn.active{color:var(--primary)}
+
+#toast{position:fixed;top:64px;left:50%;transform:translateX(-50%) translateY(-12px);background:#1e293b;color:#fff;border:1px solid #334155;padding:9px 15px;border-radius:10px;font-size:13px;font-weight:500;opacity:0;pointer-events:none;transition:.2s;z-index:50}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+@media(min-width:768px){
+  .sidebar{display:flex}
+  .bottom-nav{display:none}
+  .main{padding:22px}
+}
+</style>
+</head>
+<body>
+
+<div id="splash"><div style="text-align:center"><div class="spinner"></div><div style="color:var(--muted);font-size:14px">Đang khôi phục phiên đăng nhập...</div></div></div>
+
+<div id="login" class="hide">
+  <div class="auth-card">
+    <div class="logo-badge">🤖</div>
+    <h1>Bot Minecraft Studio</h1>
+    <p>Quản lý tối đa 3 bot Mineflayer (hỗ trợ tới 26.3), tự lập trình JS và lưu trữ đám mây 1GB miễn phí.</p>
+    <button id="btnLogin" class="btn-google">
+      <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.9 6.1C12.4 13.5 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.5-.8-3-.8-4.6s.3-3.1.8-4.6l-7.9-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.8 2.2-8.3 2.2-6.3 0-11.6-4-13.5-9.9l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+      Đăng nhập với Google
+    </button>
+  </div>
+</div>
+
+<div id="app" class="hide">
+  <header class="topbar">
+    <div class="user-box">
+      <img id="avatar" class="avatar hide" alt="Avatar" referrerpolicy="no-referrer">
+      <div id="avatarFallback" class="avatar-fallback">U</div>
+      <div style="min-width:0">
+        <div id="who" class="user-name">Người dùng</div>
+        <div id="userEmail" class="user-sub"></div>
+      </div>
+    </div>
+    <button id="btnLogout" class="btn-icon">Đăng xuất</button>
+  </header>
+
+  <div class="slot-bar">
+    <button class="slot-btn active" data-slot="1"><span id="dot-1" class="dot"></span>Bot 1</button>
+    <button class="slot-btn" data-slot="2"><span id="dot-2" class="dot"></span>Bot 2</button>
+    <button class="slot-btn" data-slot="3"><span id="dot-3" class="dot"></span>Bot 3</button>
+  </div>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <button class="nav-item active" data-tab="bot">🎮 Kết nối & Trạng thái</button>
+      <button class="nav-item" data-tab="control">🕹️ Điều khiển & Túi đồ</button>
+      <button class="nav-item" data-tab="script">💻 Lập trình Script</button>
+      <button class="nav-item" data-tab="console">📟 Nhật ký & Chat</button>
+      <button class="nav-item" data-tab="storage">☁️ Kho lưu trữ 1GB</button>
+    </aside>
+
+    <main class="main">
+      <!-- TAB 1: BOT CONNECTION & LIVE STATUS -->
+      <section id="tab-bot" class="tab-panel active">
+        <div class="section-title">Kết nối <span class="slot-label">Bot 1</span></div>
+        <div class="section-sub">Cấu hình được lưu riêng theo Gmail của bạn trên Firebase.</div>
+        <div class="card">
+          <div class="grid2">
+            <div class="field"><label>Địa chỉ Server (IP / Domain)</label><input id="host" class="input" placeholder="vd: play.example.com"></div>
+            <div class="field"><label>Cổng (Port)</label><input id="port" class="input" type="number" value="25565"></div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>Tên Bot trong game</label><input id="username" class="input" value="BotMC_1"></div>
+            <div class="field">
+              <label>Phiên bản Minecraft</label>
+              <input id="version" class="input" list="mc-versions" placeholder="Để trống = tự động (vd: 26.3)">
+              <datalist id="mc-versions">
+                <option value="26.3"><option value="26.2"><option value="26.1">
+                <option value="1.21.1"><option value="1.20.4"><option value="1.20.1">
+                <option value="1.19.4"><option value="1.16.5"><option value="1.12.2"><option value="1.8.9">
+              </datalist>
+            </div>
+          </div>
+          <div class="field"><label>Mật khẩu /login tự động (server crack, tùy chọn)</label><input id="loginPassword" class="input" type="password" placeholder="Để trống nếu không cần /login"></div>
+          <div class="toggle-row" style="margin-bottom:12px">
+            <div class="toggle-info"><b>Tự động kết nối lại (Auto-Reconnect)</b><span>Tự vào lại sau 5 giây nếu bị kick hoặc mất mạng</span></div>
+            <label class="switch"><input id="autoReconnect" type="checkbox"><span class="slider"></span></label>
+          </div>
+          <div class="btn-row">
+            <button id="start" class="btn btn-primary btn-flex">▶ Chạy Bot</button>
+            <button id="stop" class="btn btn-danger btn-flex" disabled>■ Dừng Bot</button>
+            <button id="saveBot" class="btn btn-secondary">💾 Lưu</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>📊 Trạng thái trực tiếp</span><span id="statState" style="font-size:12px;color:var(--muted)">Offline</span></div>
+          <div class="grid3">
+            <div class="stat-box"><div class="stat-lbl">Máu ❤️</div><div id="statHealth" class="stat-val">--</div></div>
+            <div class="stat-box"><div class="stat-lbl">Độ đói 🍗</div><div id="statFood" class="stat-val">--</div></div>
+            <div class="stat-box"><div class="stat-lbl">Tọa độ 📍</div><div id="statPos" class="stat-val" style="font-size:13px">--</div></div>
+          </div>
+          <div style="margin-top:12px;font-size:12px;color:var(--muted)">Người chơi online (<span id="playerCount">0</span>):</div>
+          <div id="playerList" class="player-chips"><span class="pchip" style="color:var(--muted)">Chưa kết nối</span></div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <div style="font-weight:700;font-size:14px">🔑 Wake API Key (Đánh thức Server tự động)</div>
+            <span style="font-size:11px;color:var(--muted)">Riêng tư theo tài khoản Google</span>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
+            Dùng cho plugin Velocity (<code>AlmerrWakeBridge</code>): dán URL <code id="wakeEndpointTxt"></code> và API Key bên dưới.
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="wakeKeyInput" type="password" readonly placeholder="Chưa có key — bấm Tạo Key mới" style="flex:1;min-width:180px;font-family:monospace" />
+            <button id="btnToggleWakeKey" class="btn-icon" type="button">👁️ Hiện</button>
+            <button id="btnCopyWakeKey" class="btn-icon" type="button">📋 Copy</button>
+            <button id="btnRotateWakeKey" class="btn-icon" type="button">🔄 Tạo / Đổi Key</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: NO-CODE FEATURES, MOVEMENT & INVENTORY -->
+      <section id="tab-control" class="tab-panel">
+        <div class="section-title">Điều khiển <span class="slot-label">Bot 1</span></div>
+        <div class="section-sub">Bật/tắt tiện ích không cần code, di chuyển và quản lý túi đồ.</div>
+
+        <div class="card">
+          <div class="card-title">⚡ Tiện ích bấm nút (Không cần code)</div>
+          <div class="toggle-row">
+            <div class="toggle-info"><b>Auto-AFK</b><span>Tự nhảy & xoay góc nhìn mỗi 12 giây chống kick AFK</span></div>
+            <label class="switch"><input id="fAutoAfk" type="checkbox"><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-info"><b>Tự ăn (Auto-Eat)</b><span>Tự lấy thức ăn trong túi ăn khi độ đói &lt; 16</span></div>
+            <label class="switch"><input id="fAutoEat" type="checkbox"><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div class="toggle-info"><b>Tự đánh quái (Auto-Attack)</b><span>Tự động đánh quái vật thù địch ở gần</span></div>
+            <label class="switch"><input id="fAutoAttack" type="checkbox"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <input id="fFollow" class="input" placeholder="Tên người chơi để đi theo (để trống = tắt)">
+            <button id="btnFollow" class="btn btn-primary">Áp dụng</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🕹️ Di chuyển (Nhấn giữ để đi)</div>
+          <div class="dpad">
+            <div></div><button class="dpad-btn" data-move="forward">▲</button><div></div>
+            <button class="dpad-btn" data-move="left">◀</button>
+            <button class="dpad-btn" data-move="jump" style="font-size:13px">NHẢY</button>
+            <button class="dpad-btn" data-move="right">▶</button>
+            <div></div><button class="dpad-btn" data-move="back">▼</button><div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">🎒 Túi đồ của Bot</div>
+          <div id="invGrid" class="inv-grid"><div style="color:var(--muted);font-size:13px">Túi đồ trống hoặc bot chưa online.</div></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SCRIPT EDITOR -->
+      <section id="tab-script" class="tab-panel">
+        <div class="section-title">Lập trình Script</div>
+        <div class="section-sub">Viết JavaScript cho bot (có sẵn <code>bot</code>, <code>log()</code>, <code>sleep(ms)</code>, <code>goals</code>, <code>Movements</code>).</div>
+        <div class="card">
+          <div class="btn-row" style="margin-bottom:10px">
+            <input id="fname" class="input" style="flex:1;min-width:140px" value="main.js" placeholder="ten_script.js">
+            <button id="save" class="btn btn-primary">💾 Lưu</button>
+            <button id="runFromEditor" class="btn btn-secondary">▶ Chạy</button>
+          </div>
+          <div class="chips">
+            <button class="chip" data-tpl="greet">Mẫu: Chào hỏi</button>
+            <button class="chip" data-tpl="afk">Mẫu: Anti-AFK</button>
+            <button class="chip" data-tpl="follow">Mẫu: Đi theo</button>
+          </div>
+          <textarea id="code" class="editor" spellcheck="false">bot.chat('Xin chào mọi người!');
+bot.on('chat', (u, m) => {
+  if (m === '!hi') bot.chat('Chào ' + u + '!');
+});</textarea>
+        </div>
+      </section>
+
+      <!-- TAB 4: CONSOLE & CHAT -->
+      <section id="tab-console" class="tab-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div>
+            <div class="section-title">Nhật ký <span class="slot-label">Bot 1</span></div>
+            <div class="section-sub" style="margin-bottom:0">Xem log và gửi chat/lệnh trực tiếp cho bot.</div>
+          </div>
+          <button id="clearLog" class="btn-icon">Xóa log</button>
+        </div>
+        <div class="card">
+          <div id="logs" class="console-box"></div>
+          <div class="chat-bar">
+            <input id="chatInput" class="input" placeholder="Nhập tin nhắn hoặc lệnh (/spawn)...">
+            <button id="sendChat" class="btn btn-primary">Gửi</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: STORAGE -->
+      <section id="tab-storage" class="tab-panel">
+        <div class="section-title">Kho lưu trữ Cloud (1GB)</div>
+        <div class="section-sub">Dữ liệu script được lưu riêng theo tài khoản trên Firebase Firestore.</div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;font-size:13px"><span>Dung lượng của bạn</span><strong id="userUsage">0 MB / 50 MB</strong></div>
+          <div class="bar-wrap"><div id="userBar" class="bar-fill"></div></div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:10px"><span>Tổng kho chung (1GB)</span><span id="totalUsage">0 MB / 1024 MB</span></div>
+          <div class="bar-wrap"><div id="totalBar" class="bar-fill"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Danh sách Script đã lưu</div>
+          <div id="fileList" class="file-list"><div style="color:var(--muted);font-size:13px">Chưa có script nào được lưu.</div></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <nav class="bottom-nav">
+    <button class="bnav-btn active" data-tab="bot"><span class="ico">🎮</span>Bot</button>
+    <button class="bnav-btn" data-tab="control"><span class="ico">🕹️</span>Điều khiển</button>
+    <button class="bnav-btn" data-tab="script"><span class="ico">💻</span>Script</button>
+    <button class="bnav-btn" data-tab="console"><span class="ico">📟</span>Nhật ký</button>
+    <button class="bnav-btn" data-tab="storage"><span class="ico">☁️</span>Kho 1GB</button>
+  </nav>
+</div>
+
+<div id="toast"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+
+const $ = (id) => document.getElementById(id);
+const toast = (msg) => {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._tid); t._tid = setTimeout(() => t.classList.remove('show'), 2500);
+};
+
+// State per bot slot (1..3)
+let activeSlot = '1';
+const botConfigs = { '1': {}, '2': {}, '3': {} };
+const botStatuses = { '1': 'offline', '2': 'offline', '3': 'offline' };
+const botLogs = { '1': [], '2': [], '3': [] };
+const botTelemetry = { '1': null, '2': null, '3': null };
+const botFeatures = {
+  '1': { autoAfk: false, autoEat: false, autoAttack: false, followPlayer: '' },
+  '2': { autoAfk: false, autoEat: false, autoAttack: false, followPlayer: '' },
+  '3': { autoAfk: false, autoEat: false, autoAttack: false, followPlayer: '' },
+};
+
+function switchTab(name) {
+  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
+  document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+}
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
+
+function renderSlot() {
+  document.querySelectorAll('.slot-btn').forEach((b) => b.classList.toggle('active', b.dataset.slot === activeSlot));
+  document.querySelectorAll('.slot-label').forEach((el) => el.textContent = 'Bot ' + activeSlot);
+
+  const c = botConfigs[activeSlot] || {};
+  $('host').value = c.host || '';
+  $('port').value = c.port || 25565;
+  $('username').value = c.username || ('BotMC_' + activeSlot);
+  $('version').value = c.version || '';
+  $('loginPassword').value = c.loginPassword || '';
+  $('autoReconnect').checked = !!c.autoReconnect;
+
+  const f = botFeatures[activeSlot];
+  $('fAutoAfk').checked = !!f.autoAfk;
+  $('fAutoEat').checked = !!f.autoEat;
+  $('fAutoAttack').checked = !!f.autoAttack;
+  $('fFollow').value = f.followPlayer || '';
+
+  renderStatusUI();
+  renderLogsUI();
+  renderTelemetryUI();
+}
+
+function renderStatusUI() {
+  for (const s of ['1', '2', '3']) {
+    const st = botStatuses[s];
+    $('dot-' + s).className = 'dot ' + (st === 'online' ? 'online' : st === 'connecting' ? 'connecting' : '');
+  }
+  const st = botStatuses[activeSlot];
+  $('statState').textContent = st === 'online' ? '🟢 Online' : st === 'connecting' ? '🟡 Đang kết nối...' : '⚪ Offline';
+  $('start').disabled = (st === 'connecting' || st === 'online');
+  $('start').textContent = st === 'connecting' ? '⏳ Đang kết nối...' : st === 'online' ? '✅ Đang chạy' : '▶ Chạy Bot';
+  $('stop').disabled = (st === 'offline');
+}
+
+function renderLogsUI() {
+  const box = $('logs');
+  box.innerHTML = '';
+  for (const item of botLogs[activeSlot]) {
+    const div = document.createElement('div');
+    const cls = item.text.includes('Lỗi') || item.text.includes('❌') ? 'log-err' : item.text.includes('✅') ? 'log-ok' : '';
+    div.className = 'log-line ' + cls;
+    div.innerHTML = `<span class="log-time">[${item.time}]</span>`;
+    div.appendChild(document.createTextNode(item.text));
+    box.appendChild(div);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderTelemetryUI() {
+  const t = botTelemetry[activeSlot];
+  if (!t || botStatuses[activeSlot] !== 'online') {
+    $('statHealth').textContent = '--';
+    $('statFood').textContent = '--';
+    $('statPos').textContent = '--';
+    $('playerCount').textContent = '0';
+    $('playerList').innerHTML = '<span class="pchip" style="color:var(--muted)">Chưa kết nối</span>';
+    $('invGrid').innerHTML = '<div style="color:var(--muted);font-size:13px">Túi đồ trống hoặc bot chưa online.</div>';
+    return;
+  }
+  $('statHealth').textContent = `${t.health}/20`;
+  $('statFood').textContent = `${t.food}/20`;
+  $('statPos').textContent = t.pos ? `${t.pos.x}, ${t.pos.y}, ${t.pos.z}` : '--';
+  $('playerCount').textContent = t.players.length;
+  $('playerList').innerHTML = t.players.length
+    ? t.players.map((p) => `<span class="pchip">${p}</span>`).join('')
+    : '<span class="pchip" style="color:var(--muted)">Không có ai</span>';
+
+  const inv = $('invGrid');
+  if (!t.inventory.length) {
+    inv.innerHTML = '<div style="color:var(--muted);font-size:13px">Túi đồ đang trống.</div>';
+  } else {
+    inv.innerHTML = '';
+    t.inventory.forEach((it) => {
+      const card = document.createElement('div');
+      card.className = 'inv-item';
+      card.innerHTML = `<div class="inv-name">${it.name} <span style="color:var(--primary)">x${it.count}</span></div><div class="btn-row"><button class="btn-icon" style="flex:1">Cầm</button><button class="btn-icon" style="flex:1;color:#f87171">Thả</button></div>`;
+      const [bEquip, bDrop] = card.querySelectorAll('button');
+      bEquip.onclick = () => { socket.emit('inventory', { slot: activeSlot, type: 'equip', itemSlot: it.slot }); toast('Đã cầm ' + it.name); };
+      bDrop.onclick = () => { socket.emit('inventory', { slot: activeSlot, type: 'drop', itemSlot: it.slot }); toast('Đã thả ' + it.name); };
+      inv.appendChild(card);
+    });
+  }
+}
+
+document.querySelectorAll('.slot-btn').forEach((b) => b.onclick = () => { activeSlot = b.dataset.slot; renderSlot(); });
+
+// Templates
+const TEMPLATES = {
+  greet: `bot.chat('Xin chào mọi người!');\nbot.on('chat', (u, m) => {\n  if (m === '!hi') bot.chat('Chào ' + u + '!');\n});`,
+  afk: `log('Bật chế độ Anti-AFK');\nsetInterval(() => {\n  bot.setControlState('jump', true);\n  setTimeout(() => bot.setControlState('jump', false), 300);\n}, 15000);`,
+  follow: `bot.on('chat', (u, m) => {\n  if (m !== '!follow') return;\n  const p = bot.players[u]?.entity;\n  if (!p) return bot.chat('Không thấy bạn!');\n  bot.pathfinder.setMovements(new Movements(bot));\n  bot.pathfinder.setGoal(new goals.GoalFollow(p, 2), true);\n});`,
+};
+document.querySelectorAll('[data-tpl]').forEach((c) => c.onclick = () => { $('code').value = TEMPLATES[c.dataset.tpl]; toast('Đã nạp mẫu script'); });
+
+// Firebase Auth (Persistent)
+const cfg = await (await fetch('/api/config')).json();
+const auth = getAuth(initializeApp(cfg));
+await setPersistence(auth, browserLocalPersistence);
+
+let socket;
+const api = async (path, method = 'GET', body) => {
+  const token = await auth.currentUser.getIdToken();
+  const r = await fetch('/api/' + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Lỗi máy chủ');
+  return j;
+};
+
+async function loadUserBots() {
+  try {
+    const data = await api('bots');
+    for (const s of ['1', '2', '3']) botConfigs[s] = data[s] || {};
+    renderSlot();
+  } catch (e) { toast('❌ ' + e.message); }
+}
+
+async function refreshStorage() {
+  try {
+    const [files, u] = await Promise.all([api('scripts'), api('usage')]);
+    $('userUsage').textContent = `${(u.user / 1048576).toFixed(2)} MB / ${(u.userQuota / 1048576).toFixed(0)} MB`;
+    $('totalUsage').textContent = `${(u.total / 1048576).toFixed(2)} MB / ${(u.totalQuota / 1048576).toFixed(0)} MB`;
+    $('userBar').style.width = Math.min(100, (u.user / u.userQuota) * 100) + '%';
+    $('totalBar').style.width = Math.min(100, (u.total / u.totalQuota) * 100) + '%';
+
+    const list = $('fileList');
+    if (!files.length) { list.innerHTML = '<div style="color:var(--muted);font-size:13px">Chưa có script nào được lưu.</div>'; return; }
+    list.innerHTML = '';
+    files.forEach((f) => {
+      const row = document.createElement('div');
+      row.className = 'file-item';
+      row.innerHTML = `<span style="font-family:monospace;font-size:13px">📄 ${f}</span><div class="btn-row"><button class="btn-icon">Mở</button><button class="btn-icon" style="color:#f87171">Xóa</button></div>`;
+      const [btnOpen, btnDel] = row.querySelectorAll('button');
+      btnOpen.onclick = async () => {
+        try { $('code').value = (await api('scripts/' + f)).content; $('fname').value = f; switchTab('script'); toast('Đã mở ' + f); }
+        catch (e) { toast('❌ ' + e.message); }
+      };
+      btnDel.onclick = async () => {
+        try { await api('scripts/' + f, 'DELETE'); toast('Đã xóa ' + f); refreshStorage(); }
+        catch (e) { toast('❌ ' + e.message); }
+      };
+      list.appendChild(row);
+    });
+  } catch (e) { toast('❌ ' + e.message); }
+}
+
+$('btnLogin').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => toast('❌ ' + e.message));
+$('btnLogout').onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, (user) => {
+  $('splash').classList.add('hide');
+  $('login').classList.toggle('hide', !!user);
+  $('app').classList.toggle('hide', !user);
+  if (!user) {
+    socket?.disconnect();
+    for (const s of ['1', '2', '3']) { botConfigs[s] = {}; botStatuses[s] = 'offline'; botLogs[s] = []; botTelemetry[s] = null; }
+    return;
+  }
+
+  $('who').textContent = user.displayName || 'Người dùng';
+  $('userEmail').textContent = user.email || '';
+  if (user.photoURL) {
+    $('avatar').src = user.photoURL;
+    $('avatar').classList.remove('hide');
+    $('avatarFallback').classList.add('hide');
+  } else {
+    $('avatarFallback').textContent = (user.displayName || user.email || 'U')[0].toUpperCase();
+    $('avatar').classList.add('hide');
+    $('avatarFallback').classList.remove('hide');
+  }
+
+  socket?.disconnect();
+  socket = io({ transports: ['websocket', 'polling'], auth: async (cb) => cb({ token: await user.getIdToken() }) });
+  socket.on('statuses', (st) => { Object.assign(botStatuses, st); renderStatusUI(); });
+  socket.on('status', ({ slot, status }) => { botStatuses[slot] = status; renderStatusUI(); if (status !== 'online') { botTelemetry[slot] = null; if (slot === activeSlot) renderTelemetryUI(); } });
+  socket.on('log', ({ slot, text }) => {
+    const time = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+    botLogs[slot].push({ time, text });
+    if (botLogs[slot].length > 200) botLogs[slot].shift();
+    if (slot === activeSlot) renderLogsUI();
+  });
+  socket.on('telemetry', (t) => {
+    botTelemetry[t.slot] = t;
+    if (t.slot === activeSlot) renderTelemetryUI();
+  });
+
+  loadUserBots();
+  refreshStorage();
+  loadWakeKey();
+});
+
+async function loadWakeKey() {
+  const ep = $('wakeEndpointTxt');
+  if (ep) ep.textContent = location.origin + '/api/wake';
+  try {
+    const d = await api('wake-key');
+    $('wakeKeyInput').value = d.key || '';
+  } catch {}
+}
+$('btnToggleWakeKey').onclick = () => {
+  const inp = $('wakeKeyInput');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  $('btnToggleWakeKey').textContent = show ? '🙈 Ẩn' : '👁️ Hiện';
+};
+$('btnCopyWakeKey').onclick = async () => {
+  const v = $('wakeKeyInput').value;
+  if (!v) return toast('⚠️ Chưa có API Key, hãy bấm Tạo Key trước');
+  try { await navigator.clipboard.writeText(v); toast('✅ Đã copy Wake API Key'); }
+  catch { $('wakeKeyInput').type = 'text'; $('wakeKeyInput').select(); document.execCommand('copy'); toast('✅ Đã copy Wake API Key'); }
+};
+$('btnRotateWakeKey').onclick = async () => {
+  if ($('wakeKeyInput').value && !confirm('Đổi API Key mới sẽ làm Key cũ ngừng hoạt động. Tiếp tục?')) return;
+  try {
+    const d = await api('wake-key/rotate', 'POST');
+    $('wakeKeyInput').value = d.key || '';
+    $('wakeKeyInput').type = 'text';
+    $('btnToggleWakeKey').textContent = '🙈 Ẩn';
+    toast('✅ Đã tạo Wake API Key mới!');
+  } catch (e) { toast('❌ ' + e.message); }
+};
+
+function readFormConfig() {
+  return {
+    host: $('host').value.trim(),
+    port: Number($('port').value) || 25565,
+    username: $('username').value.trim() || ('BotMC_' + activeSlot),
+    version: $('version').value.trim(),
+    loginPassword: $('loginPassword').value,
+    autoReconnect: $('autoReconnect').checked,
+  };
+}
+
+async function saveCurrentBot(silent = false) {
+  const cfgData = readFormConfig();
+  botConfigs[activeSlot] = cfgData;
+  try {
+    await api('bots/' + activeSlot, 'PUT', cfgData);
+    if (!silent) toast('✅ Đã lưu cấu hình Bot ' + activeSlot);
+  } catch (e) { if (!silent) toast('❌ ' + e.message); }
+}
+$('saveBot').onclick = () => saveCurrentBot(false);
+
+function startBot() {
+  const cfgData = readFormConfig();
+  if (!cfgData.host) { toast('⚠️ Vui lòng nhập địa chỉ server'); switchTab('bot'); return; }
+  saveCurrentBot(true);
+  botStatuses[activeSlot] = 'connecting';
+  renderStatusUI();
+  socket.emit('start', { slot: activeSlot, ...cfgData, features: botFeatures[activeSlot], script: $('code').value });
+  toast('Đang kết nối Bot ' + activeSlot + '...');
+}
+$('start').onclick = startBot;
+$('runFromEditor').onclick = () => { startBot(); switchTab('console'); };
+$('stop').onclick = () => { socket.emit('stop', { slot: activeSlot }); toast('Đã dừng Bot ' + activeSlot); };
+$('clearLog').onclick = () => { botLogs[activeSlot] = []; renderLogsUI(); };
+
+// No-code feature toggles
+function syncFeature(key, val) {
+  botFeatures[activeSlot][key] = val;
+  socket?.emit('features', { slot: activeSlot, patch: { [key]: val } });
+  toast('Đã cập nhật tiện ích Bot ' + activeSlot);
+}
+$('fAutoAfk').onchange = (e) => syncFeature('autoAfk', e.target.checked);
+$('fAutoEat').onchange = (e) => syncFeature('autoEat', e.target.checked);
+$('fAutoAttack').onchange = (e) => syncFeature('autoAttack', e.target.checked);
+$('btnFollow').onclick = () => syncFeature('followPlayer', $('fFollow').value.trim());
+
+// D-Pad Movement Controls (press & hold)
+document.querySelectorAll('[data-move]').forEach((btn) => {
+  const action = btn.dataset.move;
+  const down = (e) => { e.preventDefault(); btn.classList.add('held'); socket?.emit('control', { slot: activeSlot, action, state: true }); };
+  const up = (e) => { e.preventDefault(); btn.classList.remove('held'); socket?.emit('control', { slot: activeSlot, action, state: false }); };
+  btn.addEventListener('pointerdown', down);
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointerleave', up);
+  btn.addEventListener('pointercancel', up);
+});
+
+// Direct Chat
+function sendChat() {
+  const m = $('chatInput').value.trim();
+  if (!m) return;
+  socket.emit('chat', { slot: activeSlot, text: m });
+  $('chatInput').value = '';
+}
+$('sendChat').onclick = sendChat;
+$('chatInput').onkeydown = (e) => { if (e.key === 'Enter') sendChat(); };
+
+// Script Save
+$('save').onclick = async () => {
+  let name = $('fname').value.trim();
+  if (!name) return toast('⚠️ Nhập tên file (vd: main.js)');
+  if (!name.endsWith('.js')) name += '.js';
+  $('fname').value = name;
+  try { await api('scripts/' + name, 'PUT', { content: $('code').value }); toast('✅ Đã lưu ' + name); refreshStorage(); }
+  catch (e) { toast('❌ ' + e.message); }
+};
+</script>
+</body>
+</html>
