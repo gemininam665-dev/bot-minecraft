@@ -8,6 +8,8 @@ const admin = require('firebase-admin');
 const { Server } = require('socket.io');
 const storage = require('./storage');
 const manager = require('./botManager');
+let mineflayer = null;
+try { mineflayer = require('mineflayer'); } catch {}
 
 // Firebase Admin: FIREBASE_SERVICE_ACCOUNT = nội dung JSON service account
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
@@ -616,40 +618,77 @@ if (process.env.VN_PROXY_URL) {
 setTimeout(() => runBackgroundProxyScan(), 3000);
 setInterval(() => runBackgroundProxyScan(), PROXY_REFRESH_MS);
 
-// Gửi gói Java Login Wake qua proxy VN đã verify (trả lời cực nhanh < 3s, không làm timeout Quaxly)
+const activeProxyWakeLocks = new Map(); // key -> expiresAt
+
+// Cho WakeBot đăng nhập đầy đủ qua Proxy VN vào phòng chờ KiyoMC và đứng 20s để kích hoạt Auto-Wake
 async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'WakeBot') {
-  const sock = await openTunnelViaProxy(proxy, host, port, 2800);
-  return new Promise((resolve) => {
-    let finished = false;
-    const done = (ok, info) => {
-      if (finished) return;
-      finished = true;
-      try { sock.destroy(); } catch {}
-      resolve({ ok, info, viaProxy: `${proxy.proto}://${proxy.host}:${proxy.port}` });
+  const lockKey = `${host}:${port}`;
+  const now = Date.now();
+  if ((activeProxyWakeLocks.get(lockKey) || 0) > now) {
+    return { ok: true, info: 'WakeBot dang trong phong cho (giu ket noi)', viaProxy: `${proxy.proto}://${proxy.host}:${proxy.port}` };
+  }
+
+  // Test mở tunnel trước để trả lời Quaxly nhanh (< 3s)
+  const firstSock = await openTunnelViaProxy(proxy, host, port, 3000);
+
+  if (!mineflayer) {
+    // Fallback nếu thiếu mineflayer: giữ socket mở 5s thay vì đóng ngay
+    firstSock.write(Buffer.concat([
+      packMcPacket(0x00, Buffer.concat([packVarInt(769), packMcString(host), (() => { const b = Buffer.alloc(2); b.writeUInt16BE(port, 0); return b; })(), packVarInt(2)])),
+      packMcPacket(0x00, Buffer.concat([packMcString(username), Buffer.alloc(16, 0)]))
+    ]));
+    setTimeout(() => { try { firstSock.destroy(); } catch {} }, 5000);
+    return { ok: true, info: 'Raw login sent (5s hold)', viaProxy: `${proxy.proto}://${proxy.host}:${proxy.port}` };
+  }
+
+  activeProxyWakeLocks.set(lockKey, now + 22000);
+  const mcVersion = process.env.WAKE_MC_VERSION || '1.21.4';
+  const proxyLabel = `${proxy.proto}://${proxy.host}:${proxy.port}`;
+
+  // Chạy bot ở nền để trả lời HTTP 200 ngay cho Quaxly, không bị HttpTimeoutException
+  setImmediate(() => {
+    let settled = false;
+    let bot = null;
+    const cleanup = (reason) => {
+      if (settled) return;
+      settled = true;
+      activeProxyWakeLocks.delete(lockKey);
+      console.log(`[WakeProxyBot] Dong ket noi ${host}:${port} (${reason})`);
+      try { if (bot) bot.quit(); } catch {}
+      try { firstSock.destroy(); } catch {}
     };
-    sock.setTimeout(2800);
-    sock.on('timeout', () => done(true, 'Wake packet sent'));
-    sock.on('error', (e) => done(false, e.code || e.message));
 
-    const portBuf = Buffer.alloc(2);
-    portBuf.writeUInt16BE(port, 0);
-    const handshake = packMcPacket(0x00, Buffer.concat([
-      packVarInt(777),
-      packMcString(host),
-      portBuf,
-      packVarInt(2)
-    ]));
-    const fakeUuid = Buffer.alloc(16, 0);
-    const loginStart = packMcPacket(0x00, Buffer.concat([
-      packMcString(username),
-      fakeUuid
-    ]));
-    sock.write(Buffer.concat([handshake, loginStart]));
+    try {
+      bot = mineflayer.createBot({
+        host,
+        port,
+        username,
+        auth: 'offline',
+        version: mcVersion,
+        hideErrors: false,
+        checkTimeoutInterval: 25000,
+        connect: (client) => {
+          client.setSocket(firstSock);
+          client.emit('connect');
+        }
+      });
 
-    sock.on('data', (chunk) => {
-      done(true, `Server replied ${chunk.length}B`);
-    });
+      bot.on('login', () => console.log(`[WakeProxyBot] Da login vao phong cho ${host}:${port} qua ${proxyLabel}`));
+      bot.on('spawn', () => console.log(`[WakeProxyBot] Da spawn trong phong cho ${host}:${port}! Dang cho KiyoMC tu bat...`));
+      bot.on('messagestr', (msg) => {
+        if (msg && msg.trim()) console.log(`[WakeProxyBot][Chat] ${msg.trim()}`);
+      });
+      bot.on('kicked', (reason) => cleanup(`kicked: ${typeof reason === 'string' ? reason : JSON.stringify(reason)}`));
+      bot.on('error', (err) => cleanup(`error: ${err.message}`));
+      bot.on('end', (reason) => cleanup(`end: ${reason}`));
+
+      setTimeout(() => cleanup('hoan tat 20s trong phong cho'), 20000);
+    } catch (e) {
+      cleanup(`init err: ${e.message}`);
+    }
   });
+
+  return { ok: true, info: `Mineflayer ${mcVersion} connecting via proxy`, viaProxy: proxyLabel };
 }
 
 async function handleProxyStatus(req, res) {
