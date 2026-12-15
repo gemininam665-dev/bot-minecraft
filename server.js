@@ -166,6 +166,14 @@ function fetchHttpsText(url, timeoutMs = 8000) {
 function parseProxyLine(line, defaultProto = 'socks5', source = 'list') {
   const raw = String(line || '').trim();
   if (!raw) return null;
+  // Hỗ trợ định dạng IP:PORT:USER:PASS
+  if (!raw.includes('://') && raw.split(':').length === 4) {
+    const [host, portStr, username, password] = raw.split(':');
+    const port = Number(portStr);
+    if (host && port && !Number.isNaN(port)) {
+      return { proto: defaultProto, host, port, username, password, source };
+    }
+  }
   try {
     const u = new URL(raw.includes('://') ? raw : `${defaultProto}://${raw}`);
     const proto = u.protocol.replace(':', '').toLowerCase();
@@ -198,7 +206,13 @@ async function fetchVnProxyList() {
   };
 
   if (process.env.VN_PROXY_URL) {
-    add(parseProxyLine(process.env.VN_PROXY_URL, 'socks5', 'env'));
+    const rawEnv = String(process.env.VN_PROXY_URL).trim();
+    if (!rawEnv.includes('://')) {
+      add(parseProxyLine(rawEnv, 'http', 'env'));
+      add(parseProxyLine(rawEnv, 'socks5', 'env'));
+    } else {
+      add(parseProxyLine(rawEnv, 'socks5', 'env'));
+    }
   }
 
   const jobs = [
@@ -334,7 +348,12 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 2600) {
     if (proxy.proto === 'http') {
       let str = '';
       sock.on('connect', () => {
-        sock.write(`CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n\r\n`);
+        let reqText = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
+        if (proxy.username) {
+          const b64 = Buffer.from(`${proxy.username}:${proxy.password || ''}`).toString('base64');
+          reqText += `Proxy-Authorization: Basic ${b64}\r\n`;
+        }
+        sock.write(reqText + '\r\n');
       });
       sock.on('data', (chunk) => {
         str += chunk.toString('utf8');
@@ -400,7 +419,11 @@ async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 2600) {
         path: `http://${host}:${port}/v1/join`,
         method: 'GET',
         timeout: timeoutMs,
-        headers: { Host: `${host}:${port}`, 'User-Agent': 'AlmerrStatusProxy/2.0' }
+        headers: {
+          Host: `${host}:${port}`,
+          'User-Agent': 'AlmerrStatusProxy/2.0',
+          ...(proxy.username ? { 'Proxy-Authorization': 'Basic ' + Buffer.from(`${proxy.username}:${proxy.password || ''}`).toString('base64') } : {})
+        }
       }, (resp) => {
         let data = '';
         resp.on('data', (c) => { if (data.length < 16384) data += c; });
@@ -575,6 +598,20 @@ async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPo
   }
 }
 
+// Nếu có VN_PROXY_URL riêng, nạp sẵn ngay lập tức để chạy luôn không cần chờ quét
+if (process.env.VN_PROXY_URL) {
+  const rawEnv = String(process.env.VN_PROXY_URL).trim();
+  if (!rawEnv.includes('://')) {
+    const p1 = parseProxyLine(rawEnv, 'http', 'env');
+    const p2 = parseProxyLine(rawEnv, 'socks5', 'env');
+    if (p1) verifiedGameProxies.push(p1);
+    if (p2) verifiedGameProxies.push(p2);
+  } else {
+    const p = parseProxyLine(rawEnv, 'socks5', 'env');
+    if (p) verifiedGameProxies.push(p);
+  }
+  console.log(`[VNProxy] Da nap ${verifiedGameProxies.length} proxy rieng tu VN_PROXY_URL`);
+}
 // Khởi chạy quét ngầm sau khi server boot 3 giây, và lặp lại mỗi 8 phút
 setTimeout(() => runBackgroundProxyScan(), 3000);
 setInterval(() => runBackgroundProxyScan(), PROXY_REFRESH_MS);
