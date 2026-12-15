@@ -196,6 +196,23 @@ function parseProxyLine(line, defaultProto = 'socks5', source = 'list') {
   }
 }
 
+function getEnvProxies() {
+  const out = [];
+  if (process.env.VN_PROXY_URL) {
+    const rawEnv = String(process.env.VN_PROXY_URL).trim();
+    if (!rawEnv.includes('://')) {
+      const p1 = parseProxyLine(rawEnv, 'http', 'env');
+      const p2 = parseProxyLine(rawEnv, 'socks5', 'env');
+      if (p1) out.push(p1);
+      if (p2) out.push(p2);
+    } else {
+      const p = parseProxyLine(rawEnv, 'socks5', 'env');
+      if (p) out.push(p);
+    }
+  }
+  return out;
+}
+
 async function fetchVnProxyList() {
   const list = [];
   const seen = new Set();
@@ -559,10 +576,10 @@ async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPo
   if (isScanning) return;
   isScanning = true;
   try {
+    const envProxies = getEnvProxies();
     const list = await fetchVnProxyList();
-    // Ưu tiên SOCKS5/SOCKS4 trước vì dễ thông port game 26820 hơn HTTP
     const ordered = [
-      ...list.filter((p) => p.source === 'env'),
+      ...envProxies,
       ...list.filter((p) => p.proto === 'socks5' && p.source !== 'env'),
       ...list.filter((p) => p.proto === 'socks4'),
       ...list.filter((p) => p.proto === 'http'),
@@ -571,14 +588,15 @@ async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPo
     const good = [];
     const BATCH = 10;
     let tested = 0;
-    const limit = Math.min(ordered.length, 250);
+    const limit = envProxies.length > 0 ? Math.min(ordered.length, 40) : Math.min(ordered.length, 250);
 
     for (let i = 0; i < limit; i += BATCH) {
       const slice = ordered.slice(i, i + BATCH);
       const resList = await Promise.all(slice.map(async (proxy) => {
-        const hRes = await probeNetherNetHttpViaProxy(proxy, targetHost, targetPort, 2400);
+        const tm = proxy.source === 'env' ? 5000 : 2500;
+        const hRes = await probeNetherNetHttpViaProxy(proxy, targetHost, targetPort, tm);
         if (hRes.ok) return proxy;
-        const jRes = await probeJavaSlpViaProxy(proxy, targetHost, targetPort, 2400);
+        const jRes = await probeJavaSlpViaProxy(proxy, targetHost, targetPort, tm);
         if (jRes.ok) return proxy;
         return null;
       }));
@@ -586,13 +604,20 @@ async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPo
       for (const hit of resList) {
         if (hit) good.push(hit);
       }
-      if (good.length >= 5) break; // Tìm được 5 con sống là đủ xài dự phòng rồi, dừng sớm đỡ tốn tài nguyên
+      if (good.length >= 5) break;
     }
 
-    verifiedGameProxies = good;
+    // Luôn giữ envProxies ở đầu danh sách kể cả khi scan tạm timeout
+    const merged = [...good];
+    for (const ep of envProxies) {
+      if (!merged.some((x) => x.proto === ep.proto && x.host === ep.host && x.port === ep.port)) {
+        merged.unshift(ep);
+      }
+    }
+    verifiedGameProxies = merged;
     lastScanAt = Date.now();
-    scanStats = { tested, passed: good.length, target: `${targetHost}:${targetPort}` };
-    console.log(`[VNProxy] Quet ngam xong (${tested} con): tim thay ${good.length} proxy VN thong duoc ${targetHost}:${targetPort}`);
+    scanStats = { tested, passed: verifiedGameProxies.length, target: `${targetHost}:${targetPort}` };
+    console.log(`[VNProxy] Quet ngam xong (${tested} con): co ${verifiedGameProxies.length} proxy VN san sang cho ${targetHost}:${targetPort}`);
   } catch (e) {
     console.log('[VNProxy] Loi quet ngam:', e.message);
   } finally {
@@ -629,7 +654,7 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
   }
 
   // Test mở tunnel trước để trả lời Quaxly nhanh (< 3s)
-  const firstSock = await openTunnelViaProxy(proxy, host, port, 3000);
+  const firstSock = await openTunnelViaProxy(proxy, host, port, proxy.source === 'env' ? 5000 : 3000);
 
   if (!mineflayer) {
     // Fallback nếu thiếu mineflayer: giữ socket mở 5s thay vì đóng ngay
