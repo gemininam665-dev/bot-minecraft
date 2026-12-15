@@ -644,8 +644,17 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
   activeProxyWakeLocks.set(lockKey, now + 22000);
   const mcVersion = process.env.WAKE_MC_VERSION || '1.21.4';
   const proxyLabel = `${proxy.proto}://${proxy.host}:${proxy.port}`;
+  firstSock.setTimeout(0); // Xóa timeout 3s cũ của tunnel
 
-  // Chạy bot ở nền để trả lời HTTP 200 ngay cho Quaxly, không bị HttpTimeoutException
+  // Ghi lại 512 bytes đầu tiên từ server để biết chính xác KiyoMC trả về gì nếu đóng socket
+  let rawSniff = Buffer.alloc(0);
+  let loggedLogin = false;
+  firstSock.on('data', (chunk) => {
+    if (!loggedLogin && rawSniff.length < 512) {
+      rawSniff = Buffer.concat([rawSniff, chunk]).subarray(0, 512);
+    }
+  });
+
   setImmediate(() => {
     let settled = false;
     let bot = null;
@@ -653,7 +662,11 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
       if (settled) return;
       settled = true;
       activeProxyWakeLocks.delete(lockKey);
-      console.log(`[WakeProxyBot] Dong ket noi ${host}:${port} (${reason})`);
+      const state = bot && bot._client ? bot._client.state : 'unknown';
+      const sniffTxt = rawSniff.length > 0 && !loggedLogin
+        ? ` | raw(${rawSniff.length}B): ${rawSniff.toString('utf8').replace(/[^\x20-\x7E]/g, '.')}`
+        : '';
+      console.log(`[WakeProxyBot] Dong ket noi ${host}:${port} (${reason}, state=${state})${sniffTxt}`);
       try { if (bot) bot.quit(); } catch {}
       try { firstSock.destroy(); } catch {}
     };
@@ -673,7 +686,15 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
         }
       });
 
-      bot.on('login', () => console.log(`[WakeProxyBot] Da login vao phong cho ${host}:${port} qua ${proxyLabel}`));
+      bot._client.on('packet', (data, meta) => {
+        if (!loggedLogin && meta && meta.name === 'disconnect') {
+          console.log(`[WakeProxyBot][DisconnectPacket] ${JSON.stringify(data)}`);
+        }
+      });
+      bot.on('login', () => {
+        loggedLogin = true;
+        console.log(`[WakeProxyBot] Da login vao phong cho ${host}:${port} qua ${proxyLabel}`);
+      });
       bot.on('spawn', () => console.log(`[WakeProxyBot] Da spawn trong phong cho ${host}:${port}! Dang cho KiyoMC tu bat...`));
       bot.on('messagestr', (msg) => {
         if (msg && msg.trim()) console.log(`[WakeProxyBot][Chat] ${msg.trim()}`);
