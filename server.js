@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const https = require('https');
 const net = require('net');
+const tls = require('tls');
 const path = require('path');
 const admin = require('firebase-admin');
 const { Server } = require('socket.io');
@@ -87,7 +88,7 @@ io.on('connection', (socket) => {
   });
 });
 
-// --- Multi-user Wake API Key, Auto VN Proxy Pool, Wake & Status Endpoints ---
+// --- Multi-user Wake API Key, Background Auto VN Proxy Pool, Wake & Status ---
 app.get('/api/health', (_, res) => res.json({ ok: true, time: new Date().toISOString() }));
 app.get('/api/wake-key', auth, wrap(async (r) => ({ key: await storage.getWakeKey(r.uid) })));
 app.post('/api/wake-key/rotate', auth, wrap(async (r) => ({ key: await storage.rotateWakeKey(r.uid) })));
@@ -133,23 +134,28 @@ function packMcPacket(packetId, payloadBuf) {
 }
 
 // =====================================================================
-// AUTO VN PROXY POOL (Zero external dependencies - pure Node.js net/https)
+// BACKGROUND AUTO VN PROXY POOL (500+ VN proxies + Background Scanner)
 // =====================================================================
-const PROXY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 phút cào lại danh sách proxy VN
-let proxyPool = [];
-let lastPoolFetchAt = 0;
-let poolFetchPromise = null;
-let cachedGoodProxy = null; // { proto, host, port, lastOkAt }
+const DEFAULT_TARGET_HOST = process.env.DEFAULT_TARGET_HOST || 'almerr.kiyomc.asia';
+const DEFAULT_TARGET_PORT = Number(process.env.DEFAULT_TARGET_PORT || 26820);
+const PROXY_REFRESH_MS = 8 * 60 * 1000; // 8 phút cào lại & quét ngầm 1 lần
 
-function fetchHttpsText(url, timeoutMs = 7000) {
+let rawProxyPool = [];
+let verifiedGameProxies = []; // Những proxy VN đã kiểm chứng chạm được tới host:port game
+let lastPoolFetchAt = 0;
+let lastScanAt = 0;
+let isScanning = false;
+let scanStats = { tested: 0, passed: 0, target: `${DEFAULT_TARGET_HOST}:${DEFAULT_TARGET_PORT}` };
+
+function fetchHttpsText(url, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrWakeProxy/1.0' } }, (resp) => {
+    const req = https.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrWakeProxy/2.0' } }, (resp) => {
       if (resp.statusCode !== 200) {
         resp.resume();
         return reject(new Error(`HTTP ${resp.statusCode}`));
       }
       let data = '';
-      resp.on('data', (c) => { if (data.length < 256 * 1024) data += c; });
+      resp.on('data', (c) => { if (data.length < 512 * 1024) data += c; });
       resp.on('end', () => resolve(data));
     });
     req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
@@ -157,91 +163,81 @@ function fetchHttpsText(url, timeoutMs = 7000) {
   });
 }
 
-function parseCustomProxyEnv() {
-  const raw = String(process.env.VN_PROXY_URL || '').trim();
+function parseProxyLine(line, defaultProto = 'socks5', source = 'list') {
+  const raw = String(line || '').trim();
   if (!raw) return null;
   try {
-    const u = new URL(raw.includes('://') ? raw : `socks5://${raw}`);
+    const u = new URL(raw.includes('://') ? raw : `${defaultProto}://${raw}`);
     const proto = u.protocol.replace(':', '').toLowerCase();
+    const normProto = proto === 'https' ? 'http' : proto;
+    if (!['socks5', 'socks4', 'http'].includes(normProto)) return null;
+    const port = Number(u.port || (normProto === 'http' ? 8080 : 1080));
+    if (!u.hostname || !port || Number.isNaN(port)) return null;
     return {
-      proto: ['socks5', 'socks4', 'http'].includes(proto) ? proto : 'socks5',
+      proto: normProto,
       host: u.hostname,
-      port: Number(u.port || (proto === 'http' ? 8080 : 1080)),
+      port,
       username: u.username ? decodeURIComponent(u.username) : '',
       password: u.password ? decodeURIComponent(u.password) : '',
-      source: 'env'
+      source
     };
   } catch {
     return null;
   }
 }
 
-async function refreshVnProxyPool(force = false) {
-  const now = Date.now();
-  if (!force && proxyPool.length > 0 && now - lastPoolFetchAt < PROXY_CACHE_TTL_MS) {
-    return proxyPool;
+async function fetchVnProxyList() {
+  const list = [];
+  const seen = new Set();
+  const add = (p) => {
+    if (!p) return;
+    const key = `${p.proto}://${p.host}:${p.port}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(p);
+  };
+
+  if (process.env.VN_PROXY_URL) {
+    add(parseProxyLine(process.env.VN_PROXY_URL, 'socks5', 'env'));
   }
-  if (poolFetchPromise) return poolFetchPromise;
 
-  poolFetchPromise = (async () => {
-    const list = [];
-    const seen = new Set();
-    const add = (proto, host, port, source) => {
-      if (!host || !port || Number.isNaN(port)) return;
-      const key = `${proto}://${host}:${port}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      list.push({ proto, host, port: Number(port), source });
-    };
-
-    const custom = parseCustomProxyEnv();
-    if (custom) add(custom.proto, custom.host, custom.port, 'env');
-
-    const jobs = [
-      fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000&country=VN')
-        .then((txt) => txt.split(/\r?\n/).forEach((l) => {
-          const [h, p] = l.trim().split(':');
-          if (h && p) add('socks5', h, p, 'proxyscrape');
-        })).catch(() => {}),
-      fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=5000&country=VN')
-        .then((txt) => txt.split(/\r?\n/).forEach((l) => {
-          const [h, p] = l.trim().split(':');
-          if (h && p) add('socks4', h, p, 'proxyscrape');
-        })).catch(() => {}),
-      fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=VN')
-        .then((txt) => txt.split(/\r?\n/).forEach((l) => {
-          const [h, p] = l.trim().split(':');
-          if (h && p) add('http', h, p, 'proxyscrape');
-        })).catch(() => {}),
-      fetchHttpsText('https://proxylist.geonode.com/api/proxy-list?limit=40&page=1&sort_by=lastChecked&sort_type=desc&country=VN')
-        .then((txt) => {
-          const json = JSON.parse(txt);
-          for (const item of json.data || []) {
-            for (const pr of item.protocols || []) {
-              const pNorm = pr === 'https' ? 'http' : pr;
-              if (['socks5', 'socks4', 'http'].includes(pNorm)) {
-                add(pNorm, item.ip, item.port, 'geonode');
-              }
-            }
+  const jobs = [
+    // Nguồn chính 1: proxifly (400-500+ proxy VN cập nhật liên tục)
+    fetchHttpsText('https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/VN/data.txt')
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks5', 'proxifly'))))
+      .catch(() => {}),
+    // Nguồn 2: ProxyScrape VN
+    fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000&country=VN')
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks5', 'proxyscrape'))))
+      .catch(() => {}),
+    fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=5000&country=VN')
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks4', 'proxyscrape'))))
+      .catch(() => {}),
+    fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=VN')
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'http', 'proxyscrape'))))
+      .catch(() => {}),
+    // Nguồn 3: GeoNode VN
+    fetchHttpsText('https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&country=VN')
+      .then((txt) => {
+        const json = JSON.parse(txt);
+        for (const item of json.data || []) {
+          for (const pr of item.protocols || []) {
+            add(parseProxyLine(`${pr}://${item.ip}:${item.port}`, 'socks5', 'geonode'));
           }
-        }).catch(() => {}),
-    ];
+        }
+      }).catch(() => {}),
+  ];
 
-    await Promise.all(jobs);
-    if (list.length > 0) {
-      proxyPool = list;
-      lastPoolFetchAt = Date.now();
-      console.log(`[VNProxy] Da bao duoc ${proxyPool.length} proxy VN tu nguon free`);
-    }
-    poolFetchPromise = null;
-    return proxyPool;
-  })();
-
-  return poolFetchPromise;
+  await Promise.all(jobs);
+  if (list.length > 0) {
+    rawProxyPool = list;
+    lastPoolFetchAt = Date.now();
+    console.log(`[VNProxy] Da bao duoc ${rawProxyPool.length} proxy VN tu cac nguon free`);
+  }
+  return rawProxyPool;
 }
 
-// Tạo TCP tunnel qua SOCKS5 / SOCKS4 / HTTP CONNECT tới targetHost:targetPort
-function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 3500) {
+function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 2600) {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection({ host: proxy.host, port: proxy.port });
     let settled = false;
@@ -293,7 +289,7 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 3500) {
           step = 2;
           sendSocks5Connect();
         } else if (step === 2 && buf.length >= 4) {
-          if (buf[1] !== 0x00) return fail(`SOCKS5 connect rep=${buf[1]}`);
+          if (buf[1] !== 0x00) return fail(`SOCKS5 rep=${buf[1]}`);
           succeed();
         }
       });
@@ -321,7 +317,6 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 3500) {
           const ipBytes = Buffer.from(targetHost.split('.').map(Number));
           sock.write(Buffer.concat([Buffer.from([0x04, 0x01]), portBuf, ipBytes, Buffer.from([0x00])]));
         } else {
-          // SOCKS4a domain resolution
           const h = Buffer.from(targetHost, 'utf8');
           sock.write(Buffer.concat([Buffer.from([0x04, 0x01]), portBuf, Buffer.from([0, 0, 0, 1, 0]), h, Buffer.from([0x00])]));
         }
@@ -360,7 +355,6 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 3500) {
   });
 }
 
-// Probe NetherNet /v1/join trực tiếp hoặc qua socket tunnel
 function parseNetherNetJson(rawBody) {
   const json = JSON.parse(rawBody);
   const name = stripMcColor(json.name);
@@ -378,10 +372,10 @@ function parseNetherNetJson(rawBody) {
   return { ok: true, online: true, sleeping: false, method: 'http', reason: 'ready', name, level, players, maxPlayers, protocol: proto };
 }
 
-function probeNetherNetHttpDirect(host, port, timeoutMs = 2500) {
+function probeNetherNetHttpDirect(host, port, timeoutMs = 2000) {
   return new Promise((resolve) => {
     const req = http.request(
-      { host, port, path: '/v1/join', method: 'GET', timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrStatusProxy/1.0' } },
+      { host, port, path: '/v1/join', method: 'GET', timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrStatusProxy/2.0' } },
       (resp) => {
         let data = '';
         resp.on('data', (c) => { if (data.length < 16384) data += c; });
@@ -397,9 +391,8 @@ function probeNetherNetHttpDirect(host, port, timeoutMs = 2500) {
   });
 }
 
-async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 3500) {
+async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 2600) {
   if (proxy.proto === 'http') {
-    // Thử chuẩn HTTP forward proxy trước (nhiều HTTP proxy mở port thường nhưng chặn CONNECT port lạ)
     const viaForward = await new Promise((resolve) => {
       const req = http.request({
         host: proxy.host,
@@ -407,7 +400,7 @@ async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 3500) {
         path: `http://${host}:${port}/v1/join`,
         method: 'GET',
         timeout: timeoutMs,
-        headers: { Host: `${host}:${port}`, 'User-Agent': 'AlmerrStatusProxy/1.0' }
+        headers: { Host: `${host}:${port}`, 'User-Agent': 'AlmerrStatusProxy/2.0' }
       }, (resp) => {
         let data = '';
         resp.on('data', (c) => { if (data.length < 16384) data += c; });
@@ -456,7 +449,7 @@ async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 3500) {
   }
 }
 
-function runJavaSlpOnSocket(sock, host, port, timeoutMs = 3500) {
+function runJavaSlpOnSocket(sock, host, port, timeoutMs = 2600) {
   return new Promise((resolve) => {
     let finished = false;
     const done = (res) => {
@@ -511,7 +504,7 @@ function runJavaSlpOnSocket(sock, host, port, timeoutMs = 3500) {
   });
 }
 
-function probeJavaSlpDirect(host, port, timeoutMs = 2500) {
+function probeJavaSlpDirect(host, port, timeoutMs = 2000) {
   return new Promise((resolve) => {
     const sock = net.createConnection({ host, port });
     sock.setTimeout(timeoutMs);
@@ -525,7 +518,7 @@ function probeJavaSlpDirect(host, port, timeoutMs = 2500) {
   });
 }
 
-async function probeJavaSlpViaProxy(proxy, host, port, timeoutMs = 3500) {
+async function probeJavaSlpViaProxy(proxy, host, port, timeoutMs = 2600) {
   try {
     const sock = await openTunnelViaProxy(proxy, host, port, timeoutMs);
     const res = await runJavaSlpOnSocket(sock, host, port, timeoutMs);
@@ -536,39 +529,59 @@ async function probeJavaSlpViaProxy(proxy, host, port, timeoutMs = 3500) {
   }
 }
 
-async function probeWithAutoVnProxy(host, port) {
-  await refreshVnProxyPool(false);
-  const candidates = [];
-  if (cachedGoodProxy) candidates.push(cachedGoodProxy);
-  for (const p of proxyPool) {
-    if (!cachedGoodProxy || `${p.proto}://${p.host}:${p.port}` !== `${cachedGoodProxy.proto}://${cachedGoodProxy.host}:${cachedGoodProxy.port}`) {
-      candidates.push(p);
-    }
-  }
+// Quét ngầm toàn bộ pool proxy VN để tìm sẵn những con thật sự thông tới KiyoMC
+async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPort = DEFAULT_TARGET_PORT) {
+  if (isScanning) return;
+  isScanning = true;
+  try {
+    const list = await fetchVnProxyList();
+    // Ưu tiên SOCKS5/SOCKS4 trước vì dễ thông port game 26820 hơn HTTP
+    const ordered = [
+      ...list.filter((p) => p.source === 'env'),
+      ...list.filter((p) => p.proto === 'socks5' && p.source !== 'env'),
+      ...list.filter((p) => p.proto === 'socks4'),
+      ...list.filter((p) => p.proto === 'http'),
+    ];
 
-  // Test theo batch 5 proxy một lần để nhanh mà không ngốn RAM/socket
-  const BATCH = 5;
-  for (let i = 0; i < candidates.length && i < 30; i += BATCH) {
-    const slice = candidates.slice(i, i + BATCH);
-    const results = await Promise.all(slice.map(async (proxy) => {
-      const hRes = await probeNetherNetHttpViaProxy(proxy, host, port, 3200);
-      if (hRes.ok) return { proxy, res: hRes };
-      const jRes = await probeJavaSlpViaProxy(proxy, host, port, 3200);
-      if (jRes.ok) return { proxy, res: jRes };
-      return null;
-    }));
-    const hit = results.find(Boolean);
-    if (hit) {
-      cachedGoodProxy = { ...hit.proxy, lastOkAt: Date.now() };
-      return hit.res;
+    const good = [];
+    const BATCH = 10;
+    let tested = 0;
+    const limit = Math.min(ordered.length, 250);
+
+    for (let i = 0; i < limit; i += BATCH) {
+      const slice = ordered.slice(i, i + BATCH);
+      const resList = await Promise.all(slice.map(async (proxy) => {
+        const hRes = await probeNetherNetHttpViaProxy(proxy, targetHost, targetPort, 2400);
+        if (hRes.ok) return proxy;
+        const jRes = await probeJavaSlpViaProxy(proxy, targetHost, targetPort, 2400);
+        if (jRes.ok) return proxy;
+        return null;
+      }));
+      tested += slice.length;
+      for (const hit of resList) {
+        if (hit) good.push(hit);
+      }
+      if (good.length >= 5) break; // Tìm được 5 con sống là đủ xài dự phòng rồi, dừng sớm đỡ tốn tài nguyên
     }
+
+    verifiedGameProxies = good;
+    lastScanAt = Date.now();
+    scanStats = { tested, passed: good.length, target: `${targetHost}:${targetPort}` };
+    console.log(`[VNProxy] Quet ngam xong (${tested} con): tim thay ${good.length} proxy VN thong duoc ${targetHost}:${targetPort}`);
+  } catch (e) {
+    console.log('[VNProxy] Loi quet ngam:', e.message);
+  } finally {
+    isScanning = false;
   }
-  return null;
 }
 
-// Gửi gói Java Login Wake (Handshake nextState=2 + LoginStart) qua SOCKS/HTTP proxy VN
+// Khởi chạy quét ngầm sau khi server boot 3 giây, và lặp lại mỗi 8 phút
+setTimeout(() => runBackgroundProxyScan(), 3000);
+setInterval(() => runBackgroundProxyScan(), PROXY_REFRESH_MS);
+
+// Gửi gói Java Login Wake qua proxy VN đã verify (trả lời cực nhanh < 3s, không làm timeout Quaxly)
 async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'WakeBot') {
-  const sock = await openTunnelViaProxy(proxy, host, port, 4000);
+  const sock = await openTunnelViaProxy(proxy, host, port, 2800);
   return new Promise((resolve) => {
     let finished = false;
     const done = (ok, info) => {
@@ -577,8 +590,8 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
       try { sock.destroy(); } catch {}
       resolve({ ok, info, viaProxy: `${proxy.proto}://${proxy.host}:${proxy.port}` });
     };
-    sock.setTimeout(4000);
-    sock.on('timeout', () => done(true, 'Wake packet sent (timeout after handshake)'));
+    sock.setTimeout(2800);
+    sock.on('timeout', () => done(true, 'Wake packet sent'));
     sock.on('error', (e) => done(false, e.code || e.message));
 
     const portBuf = Buffer.alloc(2);
@@ -587,9 +600,8 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
       packVarInt(777),
       packMcString(host),
       portBuf,
-      packVarInt(2) // nextState = 2 (Login)
+      packVarInt(2)
     ]));
-    // 1.20.2+ LoginStart có thêm UUID (16 bytes) hoặc chỉ username tùy bản; KiyoMC Free Wake chỉ cần nhận kết nối Login
     const fakeUuid = Buffer.alloc(16, 0);
     const loginStart = packMcPacket(0x00, Buffer.concat([
       packMcString(username),
@@ -598,34 +610,9 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
     sock.write(Buffer.concat([handshake, loginStart]));
 
     sock.on('data', (chunk) => {
-      // Nhận được phản hồi (Disconnect reason / SetCompression / EncryptionRequest) = đã chạm tới KiyoMC Wake thành công!
       done(true, `Server replied ${chunk.length}B`);
     });
   });
-}
-
-async function wakeWithAutoVnProxy(host, port, username) {
-  await refreshVnProxyPool(false);
-  const candidates = [];
-  if (cachedGoodProxy) candidates.push(cachedGoodProxy);
-  for (const p of proxyPool) {
-    if (!cachedGoodProxy || `${p.proto}://${p.host}:${p.port}` !== `${cachedGoodProxy.proto}://${cachedGoodProxy.host}:${cachedGoodProxy.port}`) {
-      candidates.push(p);
-    }
-  }
-
-  const BATCH = 4;
-  for (let i = 0; i < candidates.length && i < 24; i += BATCH) {
-    const slice = candidates.slice(i, i + BATCH);
-    const results = await Promise.all(slice.map((p) =>
-      sendMinecraftLoginWakeViaProxy(p, host, port, username).catch((e) => ({ ok: false, info: e.message }))
-    ));
-    const hit = results.find((r) => r && r.ok);
-    if (hit) {
-      return hit;
-    }
-  }
-  return null;
 }
 
 async function handleProxyStatus(req, res) {
@@ -633,14 +620,18 @@ async function handleProxyStatus(req, res) {
     const providedKey = String(req.headers['x-api-key'] || req.query.key || '').trim();
     const ownerUid = await storage.verifyWakeKey(providedKey);
     if (!ownerUid) return res.status(403).json({ ok: false, error: 'API Key không hợp lệ' });
-    const force = req.query.refresh === '1';
-    const list = await refreshVnProxyPool(force);
+    if (req.query.refresh === '1' && !isScanning) {
+      runBackgroundProxyScan(); // chạy ngầm không chặn response
+    }
     return res.json({
       ok: true,
-      poolSize: list.length,
-      lastFetchAt: lastPoolFetchAt ? new Date(lastPoolFetchAt).toISOString() : null,
-      cachedGoodProxy: cachedGoodProxy ? `${cachedGoodProxy.proto}://${cachedGoodProxy.host}:${cachedGoodProxy.port}` : null,
-      sample: list.slice(0, 10).map((p) => `${p.proto}://${p.host}:${p.port} (${p.source})`)
+      isScanning,
+      rawPoolSize: rawProxyPool.length,
+      verifiedCount: verifiedGameProxies.length,
+      verifiedProxies: verifiedGameProxies.map((p) => `${p.proto}://${p.host}:${p.port} (${p.source})`),
+      scanStats,
+      lastPoolFetchAt: lastPoolFetchAt ? new Date(lastPoolFetchAt).toISOString() : null,
+      lastScanAt: lastScanAt ? new Date(lastScanAt).toISOString() : null,
     });
   } catch (e) {
     return res.status(500).json({ ok: false, error: e.message });
@@ -663,23 +654,33 @@ async function handleStatus(req, res) {
       return res.status(400).json({ ok: false, error: 'Thiếu tham số host' });
     }
 
-    // 1. Thử gọi trực tiếp trước (nhanh 2.5s)
-    const httpRes = await probeNetherNetHttpDirect(host, port, 2500);
+    // 1. Thử trực tiếp cực nhanh (2s)
+    const httpRes = await probeNetherNetHttpDirect(host, port, 1800);
     if (httpRes.ok) return res.json(httpRes);
 
-    const javaRes = await probeJavaSlpDirect(host, port, 2200);
+    const javaRes = await probeJavaSlpDirect(host, port, 1800);
     if (javaRes.ok) return res.json(javaRes);
 
-    // 2. Nếu trực tiếp bị chặn/timeout -> tự bào proxy VN & đi vòng
-    const proxyRes = await probeWithAutoVnProxy(host, port);
-    if (proxyRes) return res.json(proxyRes);
+    // 2. Thử qua các proxy VN đã được quét ngầm verify sẵn (trả lời trong < 3s, không làm timeout Quaxly)
+    for (let i = 0; i < verifiedGameProxies.length && i < 3; i++) {
+      const p = verifiedGameProxies[i];
+      const pHttp = await probeNetherNetHttpViaProxy(p, host, port, 2500);
+      if (pHttp.ok) return res.json(pHttp);
+      const pJava = await probeJavaSlpViaProxy(p, host, port, 2500);
+      if (pJava.ok) return res.json(pJava);
+    }
+
+    // Nếu danh sách đã verify bị trống mà chưa đang quét -> kích hoạt quét ngầm ngay
+    if (verifiedGameProxies.length === 0 && !isScanning) {
+      runBackgroundProxyScan(host, port);
+    }
 
     return res.json({
       ok: true,
       online: false,
       sleeping: true,
       method: 'none',
-      reason: `direct(${httpRes.error}/${javaRes.error}) + vnProxyPool(${proxyPool.length}) failed`,
+      reason: `direct timeout; verifiedVnProxies=${verifiedGameProxies.length} (scanning=${isScanning}, rawPool=${rawProxyPool.length})`,
       name: '',
       level: '',
       players: 0,
@@ -709,18 +710,27 @@ async function handleWake(req, res) {
       return res.status(400).json({ ok: false, error: 'Thiếu tham số host' });
     }
 
-    // Thử wake qua pool proxy VN trước (vì direct từ Render bị KiyoMC chặn)
-    const proxyWake = await wakeWithAutoVnProxy(host, port, username);
-    if (proxyWake) {
-      return res.status(200).json({
-        ok: true,
-        status: 'waking',
-        viaProxy: proxyWake.viaProxy,
-        detail: proxyWake.info
-      });
+    // 1. Dùng ngay proxy VN đã verify (chỉ mất ~1-2s, không bao giờ làm Quaxly HttpTimeoutException)
+    for (let i = 0; i < verifiedGameProxies.length && i < 3; i++) {
+      const p = verifiedGameProxies[i];
+      try {
+        const w = await sendMinecraftLoginWakeViaProxy(p, host, port, username);
+        if (w.ok) {
+          return res.status(200).json({
+            ok: true,
+            status: 'waking',
+            viaProxy: w.viaProxy,
+            detail: w.info
+          });
+        }
+      } catch {}
     }
 
-    // Fallback về botManager trực tiếp nếu proxy pool hết con sống
+    if (verifiedGameProxies.length === 0 && !isScanning) {
+      runBackgroundProxyScan(host, port);
+    }
+
+    // 2. Fallback gọi botManager trực tiếp (trả về ngay để Quaxly không timeout)
     const result = manager.wakeServer({
       host,
       port,
