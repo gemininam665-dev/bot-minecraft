@@ -1,5 +1,6 @@
 const express = require('express');
 const http = require('http');
+const net = require('net');
 const path = require('path');
 const admin = require('firebase-admin');
 const { Server } = require('socket.io');
@@ -86,10 +87,181 @@ io.on('connection', (socket) => {
 });
 
 
-// --- Multi-user Wake API Key & Wake Endpoint (luu rieng tung user trong Firestore) ---
+// --- Multi-user Wake API Key, Wake & Status Endpoints ---
 app.get('/api/health', (_, res) => res.json({ ok: true, time: new Date().toISOString() }));
 app.get('/api/wake-key', auth, wrap(async (r) => ({ key: await storage.getWakeKey(r.uid) })));
 app.post('/api/wake-key/rotate', auth, wrap(async (r) => ({ key: await storage.rotateWakeKey(r.uid) })));
+
+const SLEEP_KEYWORDS = [
+  'free wake', 'mở menu', 'mo menu', 'bật server', 'bat server',
+  'phòng chờ', 'phong cho', 'sleep', 'ngủ', 'offline', 'starting',
+  'khởi động', 'khoi dong', 'hibernat', 'đang bật', 'dang bat', 'stopped', 'tắt'
+];
+
+function stripMcColor(s) {
+  return String(s || '').replace(/§./g, '').replace(/\n/g, ' ').trim();
+}
+
+function findSleepKeyword(text) {
+  const lower = String(text || '').toLowerCase();
+  for (const kw of SLEEP_KEYWORDS) {
+    if (lower.includes(kw)) return kw;
+  }
+  return null;
+}
+
+function probeNetherNetHttp(host, port, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    const req = http.request(
+      { host, port, path: '/v1/join', method: 'GET', timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrStatusProxy/1.0' } },
+      (resp) => {
+        let data = '';
+        resp.on('data', (c) => { if (data.length < 16384) data += c; });
+        resp.on('end', () => {
+          if (resp.statusCode !== 200) {
+            return resolve({ ok: false, error: `HTTP ${resp.statusCode}` });
+          }
+          try {
+            const json = JSON.parse(data);
+            const name = stripMcColor(json.name);
+            const level = stripMcColor(json.level);
+            const proto = Number(json.protocol || 0);
+            const players = Number(json.players ?? 0);
+            const maxPlayers = Number(json.maxPlayers ?? 0);
+            const kw = findSleepKeyword(`${name} ${level}`);
+            if (proto <= 0) {
+              return resolve({ ok: true, online: false, sleeping: true, method: 'http', reason: 'protocol<=0', name, level, players, maxPlayers, protocol: proto });
+            }
+            if (kw) {
+              return resolve({ ok: true, online: false, sleeping: true, method: 'http', reason: `keyword:${kw}`, name, level, players, maxPlayers, protocol: proto });
+            }
+            return resolve({ ok: true, online: true, sleeping: false, method: 'http', reason: 'ready', name, level, players, maxPlayers, protocol: proto });
+          } catch (e) {
+            return resolve({ ok: false, error: 'JSON invalid' });
+          }
+        });
+      }
+    );
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: 'HTTP timeout' }); });
+    req.on('error', (err) => resolve({ ok: false, error: err.code || err.message }));
+    req.end();
+  });
+}
+
+function packVarInt(val) {
+  const bytes = [];
+  let v = val >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    bytes.push(b);
+  } while (v !== 0);
+  return Buffer.from(bytes);
+}
+
+function probeJavaSlp(host, port, timeoutMs = 3500) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host, port });
+    let finished = false;
+    const done = (res) => {
+      if (finished) return;
+      finished = true;
+      try { sock.destroy(); } catch {}
+      resolve(res);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.on('timeout', () => done({ ok: false, error: 'Java timeout' }));
+    sock.on('error', (err) => done({ ok: false, error: err.code || err.message }));
+
+    let buf = Buffer.alloc(0);
+    sock.on('connect', () => {
+      const hostBuf = Buffer.from(host, 'utf8');
+      const portBuf = Buffer.alloc(2);
+      portBuf.writeUInt16BE(port, 0);
+      const handshake = Buffer.concat([
+        Buffer.from([0x00]),
+        packVarInt(777),
+        packVarInt(hostBuf.length),
+        hostBuf,
+        portBuf,
+        packVarInt(1),
+      ]);
+      sock.write(Buffer.concat([packVarInt(handshake.length), handshake, Buffer.from([0x01, 0x00])]));
+    });
+
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      const str = buf.toString('utf8');
+      if (str.startsWith('HTTP/')) {
+        return done({ ok: false, error: 'HTTP response on Java ping' });
+      }
+      const firstBrace = str.indexOf('{');
+      const lastBrace = str.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        try {
+          const json = JSON.parse(str.slice(firstBrace, lastBrace + 1));
+          const proto = Number(json?.version?.protocol || 0);
+          const verName = stripMcColor(json?.version?.name || '');
+          const descRaw = typeof json.description === 'string'
+            ? json.description
+            : (json?.description?.text || '') + ' ' + ((json?.description?.extra || []).map((x) => x.text || '').join(''));
+          const motd = stripMcColor(descRaw);
+          const players = Number(json?.players?.online ?? 0);
+          const maxPlayers = Number(json?.players?.max ?? 0);
+          const kw = findSleepKeyword(`${motd} ${verName}`);
+          if (proto <= 0 || maxPlayers <= 0 || kw) {
+            return done({ ok: true, online: false, sleeping: true, method: 'java', reason: kw ? `keyword:${kw}` : 'offline', name: motd, level: verName, players, maxPlayers, protocol: proto });
+          }
+          return done({ ok: true, online: true, sleeping: false, method: 'java', reason: 'ready', name: motd, level: verName, players, maxPlayers, protocol: proto });
+        } catch {}
+      }
+    });
+  });
+}
+
+async function handleStatus(req, res) {
+  try {
+    const providedKey = String(req.headers['x-api-key'] || req.query.key || '').trim();
+    const ownerUid = await storage.verifyWakeKey(providedKey);
+    if (!ownerUid) {
+      return res.status(403).json({ ok: false, error: 'API Key không hợp lệ' });
+    }
+    const body = req.body || {};
+    const host = String(body.host || req.query.host || '').trim();
+    const port = Number(body.port || req.query.port || 26820);
+    if (!host) {
+      return res.status(400).json({ ok: false, error: 'Thiếu tham số host' });
+    }
+
+    // Uu tien HTTP NetherNet /v1/join (chuan cho KiyoMC 26820), sau do fallback Java SLP
+    const httpRes = await probeNetherNetHttp(host, port, 4000);
+    if (httpRes.ok) {
+      return res.json(httpRes);
+    }
+    const javaRes = await probeJavaSlp(host, port, 3500);
+    if (javaRes.ok) {
+      return res.json(javaRes);
+    }
+    return res.json({
+      ok: true,
+      online: false,
+      sleeping: true,
+      method: 'none',
+      reason: `http=${httpRes.error}, java=${javaRes.error}`,
+      name: '',
+      level: '',
+      players: 0,
+      maxPlayers: 0,
+      protocol: 0,
+    });
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: e.message });
+  }
+}
+
+app.get('/api/status', handleStatus);
+app.post('/api/status', handleStatus);
 
 async function handleWake(req, res) {
   try {
@@ -121,4 +293,3 @@ app.post('/api/wake', handleWake);
 app.get('/api/wake', handleWake);
 
 server.listen(process.env.PORT || 3000, () => console.log('Server chạy'));
-
