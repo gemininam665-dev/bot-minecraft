@@ -670,6 +670,7 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
   const mcVersion = process.env.WAKE_MC_VERSION || '1.21.4';
   const proxyLabel = `${proxy.proto}://${proxy.host}:${proxy.port}`;
   firstSock.setTimeout(0); // Xóa timeout 3s cũ của tunnel
+  firstSock.pause();
 
   // Ghi lại 512 bytes đầu tiên từ server để biết chính xác KiyoMC trả về gì nếu đóng socket
   let rawSniff = Buffer.alloc(0);
@@ -706,11 +707,19 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
         hideErrors: false,
         checkTimeoutInterval: 25000,
         connect: (client) => {
-          client.setSocket(firstSock);
-          client.emit('connect');
+          // Bắt buộc trì hoãn sau khi createClient gắn xong toàn bộ listener handshake/login
+          setTimeout(() => {
+            if (settled) return;
+            client.setSocket(firstSock);
+            client.emit('connect');
+            firstSock.resume();
+          }, 50);
         }
       });
 
+      bot._client.on('state', (newState, oldState) => {
+        console.log(`[WakeProxyBot] State: ${oldState} -> ${newState}`);
+      });
       bot._client.on('packet', (data, meta) => {
         if (!loggedLogin && meta && meta.name === 'disconnect') {
           console.log(`[WakeProxyBot][DisconnectPacket] ${JSON.stringify(data)}`);
