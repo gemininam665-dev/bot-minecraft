@@ -785,20 +785,38 @@ async function handleStatus(req, res) {
       return res.status(400).json({ ok: false, error: 'Thiếu tham số host' });
     }
 
-    // 1. Thử trực tiếp cực nhanh (2s)
+    // Yêu cầu Geyser NetherNet (/v1/join) phải mở xong mới báo online=true
+    // để tránh đá người chơi PE sang quá sớm khi Paper vừa lên mà Geyser chưa kịp mở cổng
+    const requireGeyser = process.env.REQUIRE_GEYSER_READY !== 'false';
+
+    // 1. Thử trực tiếp cực nhanh (1.8s)
     const httpRes = await probeNetherNetHttpDirect(host, port, 1800);
     if (httpRes.ok) return res.json(httpRes);
 
-    const javaRes = await probeJavaSlpDirect(host, port, 1800);
-    if (javaRes.ok) return res.json(javaRes);
+    if (!requireGeyser) {
+      const javaRes = await probeJavaSlpDirect(host, port, 1800);
+      if (javaRes.ok) return res.json(javaRes);
+    }
 
-    // 2. Thử qua các proxy VN đã được quét ngầm verify sẵn (trả lời trong < 3s, không làm timeout Quaxly)
+    // 2. Thử qua các proxy VN đã được quét ngầm verify sẵn (chỉ chấp nhận online khi /v1/join của Geyser đã phản hồi)
     for (let i = 0; i < verifiedGameProxies.length && i < 3; i++) {
       const p = verifiedGameProxies[i];
-      const pHttp = await probeNetherNetHttpViaProxy(p, host, port, 2500);
+      const pHttp = await probeNetherNetHttpViaProxy(p, host, port, 2800);
       if (pHttp.ok) return res.json(pHttp);
+
       const pJava = await probeJavaSlpViaProxy(p, host, port, 2500);
-      if (pJava.ok) return res.json(pJava);
+      if (pJava.ok) {
+        if (requireGeyser && pJava.online) {
+          // Paper đã mở nhưng Geyser chưa xong /v1/join -> giữ người chơi ở Limbo thêm vài giây
+          return res.json({
+            ...pJava,
+            online: false,
+            sleeping: true,
+            reason: 'waiting-for-geyser'
+          });
+        }
+        return res.json(pJava);
+      }
     }
 
     // Nếu danh sách đã verify bị trống mà chưa đang quét -> kích hoạt quét ngầm ngay
