@@ -1,7 +1,7 @@
 {
   "name": "bot-minecraft",
-  "version": "1.0.0",
-  "description": "Minecraft bot platform with Mineflayer (up to 26.3), web scripting and Firebase Google login",
+  "version": "1.1.0",
+  "description": "Nền tảng điều khiển bot Minecraft Java & Bedrock kèm script và đăng nhập Google",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -11,6 +11,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "bedrock-protocol": "^3.52.0",
     "express": "^4.19.2",
     "firebase-admin": "^12.3.0",
     "mineflayer": "github:suisarbre/mineflayer#ad4af12611fd55309bb387b2b416212bffb0eddf",

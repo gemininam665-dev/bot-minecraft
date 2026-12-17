@@ -2,16 +2,15 @@ const express = require('express');
 const http = require('http');
 const https = require('https');
 const net = require('net');
-const tls = require('tls');
 const path = require('path');
 const admin = require('firebase-admin');
 const { Server } = require('socket.io');
 const storage = require('./storage');
 const manager = require('./botManager');
+
 let mineflayer = null;
 try { mineflayer = require('mineflayer'); } catch {}
 
-// Firebase Admin: FIREBASE_SERVICE_ACCOUNT = nội dung JSON service account
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
 
 const app = express();
@@ -20,7 +19,6 @@ const io = new Server(server);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// FIREBASE_WEB_CONFIG = JSON config web app (apiKey, authDomain, projectId, appId...)
 app.get('/api/config', (_, res) => res.json(JSON.parse(process.env.FIREBASE_WEB_CONFIG)));
 
 async function auth(req, res, next) {
@@ -28,10 +26,14 @@ async function auth(req, res, next) {
     const t = (req.headers.authorization || '').replace('Bearer ', '');
     req.uid = (await admin.auth().verifyIdToken(t)).uid;
     next();
-  } catch { res.status(401).json({ error: 'Chưa đăng nhập' }); }
+  } catch {
+    res.status(401).json({ error: 'Chưa đăng nhập' });
+  }
 }
+
 const wrap = (fn) => async (req, res) => {
-  try { res.json((await fn(req)) ?? { ok: true }); } catch (e) { res.status(400).json({ error: e.message }); }
+  try { res.json((await fn(req)) ?? { ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message || 'Yêu cầu không hợp lệ' }); }
 };
 
 app.get('/api/usage', auth, wrap((r) => storage.usage(r.uid)));
@@ -42,7 +44,6 @@ app.delete('/api/scripts/:name', auth, wrap((r) => storage.remove(r.uid, r.param
 app.get('/api/bots', auth, wrap((r) => storage.getBots(r.uid)));
 app.put('/api/bots/:slot', auth, wrap((r) => storage.saveBot(r.uid, r.params.slot, r.body || {})));
 
-// Socket: điều khiển tối đa 3 bot theo thời gian thực
 io.use(async (socket, next) => {
   try { socket.uid = (await admin.auth().verifyIdToken(socket.handshake.auth.token)).uid; next(); }
   catch { next(new Error('unauthorized')); }
@@ -54,11 +55,21 @@ io.on('connection', (socket) => {
   const emit = (ev, data) => io.to(room).emit(ev, data);
   socket.emit('statuses', manager.statuses(socket.uid));
 
-  socket.on('start', ({ slot = '1', host, port, username, version, autoReconnect, loginPassword, features, script } = {}) => {
+  socket.on('start', async ({ slot = '1', edition = 'java', bedrockAuth = 'offline', host, port, username, version, autoReconnect, loginPassword, features, script } = {}) => {
     try {
-      manager.start(socket.uid, slot, { host, port, username, version, autoReconnect, loginPassword, features }, String(script || ''), emit);
+      let pwd = String(loginPassword || '').trim();
+      if (!pwd) {
+        pwd = await storage.getBotPassword(socket.uid, slot);
+      }
+      manager.start(
+        socket.uid,
+        slot,
+        { edition, bedrockAuth, host, port, username, version, autoReconnect, loginPassword: pwd, features },
+        String(script || ''),
+        emit
+      );
     } catch (e) {
-      socket.emit('log', { slot: String(slot), text: '❌ Lỗi: ' + e.message });
+      socket.emit('log', { slot: String(slot), text: 'Lỗi: ' + (e.message || 'Không thể khởi chạy bot') });
     }
   });
 
@@ -71,12 +82,12 @@ io.on('connection', (socket) => {
 
   socket.on('chat', ({ slot = '1', text } = {}) => {
     try { manager.chat(socket.uid, slot, text); }
-    catch (e) { socket.emit('log', { slot: String(slot), text: '❌ Lỗi: ' + e.message }); }
+    catch (e) { socket.emit('log', { slot: String(slot), text: 'Lỗi: ' + e.message }); }
   });
 
   socket.on('features', ({ slot = '1', patch = {} } = {}) => {
     try { manager.setFeatures(socket.uid, slot, patch); }
-    catch (e) { socket.emit('log', { slot: String(slot), text: '❌ Lỗi: ' + e.message }); }
+    catch (e) { socket.emit('log', { slot: String(slot), text: 'Lỗi: ' + e.message }); }
   });
 
   socket.on('control', ({ slot = '1', action, state } = {}) => {
@@ -86,12 +97,12 @@ io.on('connection', (socket) => {
 
   socket.on('inventory', async ({ slot = '1', type, itemSlot } = {}) => {
     try { await manager.inventoryAction(socket.uid, slot, type, itemSlot); }
-    catch (e) { socket.emit('log', { slot: String(slot), text: '❌ Lỗi túi đồ: ' + e.message }); }
+    catch (e) { socket.emit('log', { slot: String(slot), text: 'Lỗi: ' + e.message }); }
   });
 });
 
-// --- Multi-user Wake API Key, Background Auto VN Proxy Pool, Wake & Status ---
-app.get('/api/health', (_, res) => res.json({ ok: true, time: new Date().toISOString() }));
+// --- Wake API, Status & Proxy Pool ---
+app.get('/api/health', (_, res) => res.json({ ok: true }));
 app.get('/api/wake-key', auth, wrap(async (r) => ({ key: await storage.getWakeKey(r.uid) })));
 app.post('/api/wake-key/rotate', auth, wrap(async (r) => ({ key: await storage.rotateWakeKey(r.uid) })));
 
@@ -101,17 +112,11 @@ const SLEEP_KEYWORDS = [
   'khởi động', 'khoi dong', 'hibernat', 'đang bật', 'dang bat', 'stopped', 'tắt'
 ];
 
-function stripMcColor(s) {
-  return String(s || '').replace(/§./g, '').replace(/\n/g, ' ').trim();
-}
-
-function findSleepKeyword(text) {
+const stripMcColor = (s) => String(s || '').replace(/§./g, '').replace(/\n/g, ' ').trim();
+const findSleepKeyword = (text) => {
   const lower = String(text || '').toLowerCase();
-  for (const kw of SLEEP_KEYWORDS) {
-    if (lower.includes(kw)) return kw;
-  }
-  return null;
-}
+  return SLEEP_KEYWORDS.find((kw) => lower.includes(kw)) || null;
+};
 
 function packVarInt(val) {
   const bytes = [];
@@ -135,27 +140,19 @@ function packMcPacket(packetId, payloadBuf) {
   return Buffer.concat([packVarInt(body.length), body]);
 }
 
-// =====================================================================
-// BACKGROUND AUTO VN PROXY POOL (500+ VN proxies + Background Scanner)
-// =====================================================================
-const DEFAULT_TARGET_HOST = process.env.DEFAULT_TARGET_HOST || 'almerr.kiyomc.asia';
-const DEFAULT_TARGET_PORT = Number(process.env.DEFAULT_TARGET_PORT || 26820);
-const PROXY_REFRESH_MS = 8 * 60 * 1000; // 8 phút cào lại & quét ngầm 1 lần
+const DEFAULT_TARGET_HOST = String(process.env.DEFAULT_TARGET_HOST || '').trim();
+const DEFAULT_TARGET_PORT = Number(process.env.DEFAULT_TARGET_PORT || 25565);
+const PROXY_REFRESH_MS = 8 * 60 * 1000;
 
 let rawProxyPool = [];
-let verifiedGameProxies = []; // Những proxy VN đã kiểm chứng chạm được tới host:port game
-let lastPoolFetchAt = 0;
+let verifiedGameProxies = [];
 let lastScanAt = 0;
 let isScanning = false;
-let scanStats = { tested: 0, passed: 0, target: `${DEFAULT_TARGET_HOST}:${DEFAULT_TARGET_PORT}` };
 
 function fetchHttpsText(url, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrWakeProxy/2.0' } }, (resp) => {
-      if (resp.statusCode !== 200) {
-        resp.resume();
-        return reject(new Error(`HTTP ${resp.statusCode}`));
-      }
+    const req = https.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'MinecraftBotService/1.1' } }, (resp) => {
+      if (resp.statusCode !== 200) { resp.resume(); return reject(new Error('HTTP ' + resp.statusCode)); }
       let data = '';
       resp.on('data', (c) => { if (data.length < 512 * 1024) data += c; });
       resp.on('end', () => resolve(data));
@@ -165,16 +162,13 @@ function fetchHttpsText(url, timeoutMs = 8000) {
   });
 }
 
-function parseProxyLine(line, defaultProto = 'socks5', source = 'list') {
+function parseProxyLine(line, defaultProto = 'socks5', source = 'pool') {
   const raw = String(line || '').trim();
   if (!raw) return null;
-  // Hỗ trợ định dạng IP:PORT:USER:PASS
   if (!raw.includes('://') && raw.split(':').length === 4) {
     const [host, portStr, username, password] = raw.split(':');
     const port = Number(portStr);
-    if (host && port && !Number.isNaN(port)) {
-      return { proto: defaultProto, host, port, username, password, source };
-    }
+    if (host && port && !Number.isNaN(port)) return { proto: defaultProto, host, port, username, password, source };
   }
   try {
     const u = new URL(raw.includes('://') ? raw : `${defaultProto}://${raw}`);
@@ -224,49 +218,21 @@ async function fetchVnProxyList() {
     list.push(p);
   };
 
-  if (process.env.VN_PROXY_URL) {
-    const rawEnv = String(process.env.VN_PROXY_URL).trim();
-    if (!rawEnv.includes('://')) {
-      add(parseProxyLine(rawEnv, 'http', 'env'));
-      add(parseProxyLine(rawEnv, 'socks5', 'env'));
-    } else {
-      add(parseProxyLine(rawEnv, 'socks5', 'env'));
-    }
-  }
+  getEnvProxies().forEach(add);
 
-  const jobs = [
-    // Nguồn chính 1: proxifly (400-500+ proxy VN cập nhật liên tục)
+  await Promise.all([
     fetchHttpsText('https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/VN/data.txt')
-      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks5', 'proxifly'))))
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks5', 'pool'))))
       .catch(() => {}),
-    // Nguồn 2: ProxyScrape VN
     fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000&country=VN')
-      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks5', 'proxyscrape'))))
-      .catch(() => {}),
-    fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=5000&country=VN')
-      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks4', 'proxyscrape'))))
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'socks5', 'pool'))))
       .catch(() => {}),
     fetchHttpsText('https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=VN')
-      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'http', 'proxyscrape'))))
+      .then((txt) => txt.split(/\r?\n/).forEach((l) => add(parseProxyLine(l, 'http', 'pool'))))
       .catch(() => {}),
-    // Nguồn 3: GeoNode VN
-    fetchHttpsText('https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&country=VN')
-      .then((txt) => {
-        const json = JSON.parse(txt);
-        for (const item of json.data || []) {
-          for (const pr of item.protocols || []) {
-            add(parseProxyLine(`${pr}://${item.ip}:${item.port}`, 'socks5', 'geonode'));
-          }
-        }
-      }).catch(() => {}),
-  ];
+  ]);
 
-  await Promise.all(jobs);
-  if (list.length > 0) {
-    rawProxyPool = list;
-    lastPoolFetchAt = Date.now();
-    console.log(`[VNProxy] Da bao duoc ${rawProxyPool.length} proxy VN tu cac nguon free`);
-  }
+  if (list.length > 0) rawProxyPool = list;
   return rawProxyPool;
 }
 
@@ -290,8 +256,8 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 2600) {
     };
 
     sock.setTimeout(timeoutMs);
-    sock.on('timeout', () => fail('Proxy timeout'));
-    sock.on('error', (e) => fail(e.code || e.message));
+    sock.on('timeout', () => fail('timeout'));
+    sock.on('error', (e) => fail(e.code || 'error'));
 
     if (proxy.proto === 'socks5') {
       let step = 0;
@@ -305,24 +271,20 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 2600) {
         if (step === 0 && buf.length >= 2) {
           const method = buf[1];
           buf = buf.subarray(2);
-          if (method === 0x00) {
-            step = 2;
-            sendSocks5Connect();
-          } else if (method === 0x02 && proxy.username) {
+          if (method === 0x00) { step = 2; sendSocks5Connect(); }
+          else if (method === 0x02 && proxy.username) {
             step = 1;
             const u = Buffer.from(proxy.username, 'utf8');
             const p = Buffer.from(proxy.password || '', 'utf8');
             sock.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
-          } else {
-            return fail('SOCKS5 auth unsupported');
-          }
+          } else return fail('auth');
         } else if (step === 1 && buf.length >= 2) {
-          if (buf[1] !== 0x00) return fail('SOCKS5 auth failed');
+          if (buf[1] !== 0x00) return fail('auth');
           buf = buf.subarray(2);
           step = 2;
           sendSocks5Connect();
         } else if (step === 2 && buf.length >= 4) {
-          if (buf[1] !== 0x00) return fail(`SOCKS5 rep=${buf[1]}`);
+          if (buf[1] !== 0x00) return fail('connect');
           succeed();
         }
       });
@@ -357,7 +319,7 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 2600) {
       sock.on('data', (chunk) => {
         buf = Buffer.concat([buf, chunk]);
         if (buf.length >= 8) {
-          if (buf[1] !== 0x5a) return fail(`SOCKS4 rep=${buf[1]}`);
+          if (buf[1] !== 0x5a) return fail('connect');
           succeed();
         }
       });
@@ -376,20 +338,16 @@ function openTunnelViaProxy(proxy, targetHost, targetPort, timeoutMs = 2600) {
       });
       sock.on('data', (chunk) => {
         str += chunk.toString('utf8');
-        const idx = str.indexOf('\r\n\r\n');
-        if (idx >= 0) {
+        if (str.includes('\r\n\r\n')) {
           const firstLine = str.slice(0, str.indexOf('\r\n'));
-          if (/^HTTP\/1\.[01]\s+200\b/i.test(firstLine)) {
-            succeed();
-          } else {
-            fail(`HTTP CONNECT ${firstLine}`);
-          }
+          if (/^HTTP\/1\.[01]\s+200\b/i.test(firstLine)) succeed();
+          else fail('connect');
         }
       });
       return;
     }
 
-    fail('Unknown proxy proto');
+    fail('proto');
   });
 }
 
@@ -401,30 +359,27 @@ function parseNetherNetJson(rawBody) {
   const players = Number(json.players ?? 0);
   const maxPlayers = Number(json.maxPlayers ?? 0);
   const kw = findSleepKeyword(`${name} ${level}`);
-  if (proto <= 0) {
-    return { ok: true, online: false, sleeping: true, method: 'http', reason: 'protocol<=0', name, level, players, maxPlayers, protocol: proto };
+  if (proto <= 0 || kw) {
+    return { ok: true, online: false, sleeping: true, method: 'http', name, level, players, maxPlayers, protocol: proto };
   }
-  if (kw) {
-    return { ok: true, online: false, sleeping: true, method: 'http', reason: `keyword:${kw}`, name, level, players, maxPlayers, protocol: proto };
-  }
-  return { ok: true, online: true, sleeping: false, method: 'http', reason: 'ready', name, level, players, maxPlayers, protocol: proto };
+  return { ok: true, online: true, sleeping: false, method: 'http', name, level, players, maxPlayers, protocol: proto };
 }
 
-function probeNetherNetHttpDirect(host, port, timeoutMs = 2000) {
+function probeNetherNetHttpDirect(host, port, timeoutMs = 1800) {
   return new Promise((resolve) => {
     const req = http.request(
-      { host, port, path: '/v1/join', method: 'GET', timeout: timeoutMs, headers: { 'User-Agent': 'AlmerrStatusProxy/2.0' } },
+      { host, port, path: '/v1/join', method: 'GET', timeout: timeoutMs, headers: { 'User-Agent': 'MinecraftBotService/1.1' } },
       (resp) => {
         let data = '';
         resp.on('data', (c) => { if (data.length < 16384) data += c; });
         resp.on('end', () => {
-          if (resp.statusCode !== 200) return resolve({ ok: false, error: `HTTP ${resp.statusCode}` });
-          try { resolve(parseNetherNetJson(data)); } catch { resolve({ ok: false, error: 'JSON invalid' }); }
+          if (resp.statusCode !== 200) return resolve({ ok: false });
+          try { resolve(parseNetherNetJson(data)); } catch { resolve({ ok: false }); }
         });
       }
     );
-    req.on('timeout', () => { req.destroy(); resolve({ ok: false, error: 'HTTP timeout' }); });
-    req.on('error', (err) => resolve({ ok: false, error: err.code || err.message }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false }); });
+    req.on('error', () => resolve({ ok: false }));
     req.end();
   });
 }
@@ -440,7 +395,7 @@ async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 2600) {
         timeout: timeoutMs,
         headers: {
           Host: `${host}:${port}`,
-          'User-Agent': 'AlmerrStatusProxy/2.0',
+          'User-Agent': 'MinecraftBotService/1.1',
           ...(proxy.username ? { 'Proxy-Authorization': 'Basic ' + Buffer.from(`${proxy.username}:${proxy.password || ''}`).toString('base64') } : {})
         }
       }, (resp) => {
@@ -448,11 +403,7 @@ async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 2600) {
         resp.on('data', (c) => { if (data.length < 16384) data += c; });
         resp.on('end', () => {
           if (resp.statusCode !== 200) return resolve(null);
-          try {
-            const parsed = parseNetherNetJson(data);
-            parsed.viaProxy = `${proxy.proto}://${proxy.host}:${proxy.port}`;
-            resolve(parsed);
-          } catch { resolve(null); }
+          try { resolve(parseNetherNetJson(data)); } catch { resolve(null); }
         });
       });
       req.on('timeout', () => { req.destroy(); resolve(null); });
@@ -468,30 +419,23 @@ async function probeNetherNetHttpViaProxy(proxy, host, port, timeoutMs = 2600) {
     return await new Promise((resolve) => {
       let raw = '';
       sock.setTimeout(timeoutMs);
-      sock.on('timeout', () => { sock.destroy(); resolve({ ok: false, error: 'HTTP timeout' }); });
-      sock.on('error', (e) => { sock.destroy(); resolve({ ok: false, error: e.code || e.message }); });
+      sock.on('timeout', () => { sock.destroy(); resolve({ ok: false }); });
+      sock.on('error', () => { sock.destroy(); resolve({ ok: false }); });
       sock.on('data', (c) => { if (raw.length < 16384) raw += c.toString('utf8'); });
       sock.on('end', () => {
         const idx = raw.indexOf('\r\n\r\n');
-        if (idx < 0) return resolve({ ok: false, error: 'Bad HTTP' });
-        const body = raw.slice(idx + 4);
-        try {
-          const parsed = parseNetherNetJson(body);
-          parsed.viaProxy = `${proxy.proto}://${proxy.host}:${proxy.port}`;
-          resolve(parsed);
-        } catch {
-          resolve({ ok: false, error: 'JSON invalid' });
-        }
+        if (idx < 0) return resolve({ ok: false });
+        try { resolve(parseNetherNetJson(raw.slice(idx + 4))); } catch { resolve({ ok: false }); }
       });
       sock.write(`GET /v1/join HTTP/1.1\r\nHost: ${host}:${port}\r\nConnection: close\r\n\r\n`);
     });
-  } catch (e) {
+  } catch {
     if (sock) try { sock.destroy(); } catch {}
-    return { ok: false, error: e.message || String(e) };
+    return { ok: false };
   }
 }
 
-function runJavaSlpOnSocket(sock, host, port, timeoutMs = 2600) {
+function runJavaSlpOnSocket(sock, host, port, timeoutMs = 2500) {
   return new Promise((resolve) => {
     let finished = false;
     const done = (res) => {
@@ -501,8 +445,8 @@ function runJavaSlpOnSocket(sock, host, port, timeoutMs = 2600) {
       resolve(res);
     };
     sock.setTimeout(timeoutMs);
-    sock.on('timeout', () => done({ ok: false, error: 'Java timeout' }));
-    sock.on('error', (err) => done({ ok: false, error: err.code || err.message }));
+    sock.on('timeout', () => done({ ok: false }));
+    sock.on('error', () => done({ ok: false }));
 
     const hostBuf = Buffer.from(host, 'utf8');
     const portBuf = Buffer.alloc(2);
@@ -521,7 +465,7 @@ function runJavaSlpOnSocket(sock, host, port, timeoutMs = 2600) {
     sock.on('data', (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       const str = buf.toString('utf8');
-      if (str.startsWith('HTTP/')) return done({ ok: false, error: 'HTTP response on Java ping' });
+      if (str.startsWith('HTTP/')) return done({ ok: false });
       const firstBrace = str.indexOf('{');
       const lastBrace = str.lastIndexOf('}');
       if (firstBrace >= 0 && lastBrace > firstBrace) {
@@ -537,21 +481,21 @@ function runJavaSlpOnSocket(sock, host, port, timeoutMs = 2600) {
           const maxPlayers = Number(json?.players?.max ?? 0);
           const kw = findSleepKeyword(`${motd} ${verName}`);
           if (proto <= 0 || maxPlayers <= 0 || kw) {
-            return done({ ok: true, online: false, sleeping: true, method: 'java', reason: kw ? `keyword:${kw}` : 'offline', name: motd, level: verName, players, maxPlayers, protocol: proto });
+            return done({ ok: true, online: false, sleeping: true, method: 'java', name: motd, level: verName, players, maxPlayers, protocol: proto });
           }
-          return done({ ok: true, online: true, sleeping: false, method: 'java', reason: 'ready', name: motd, level: verName, players, maxPlayers, protocol: proto });
+          return done({ ok: true, online: true, sleeping: false, method: 'java', name: motd, level: verName, players, maxPlayers, protocol: proto });
         } catch {}
       }
     });
   });
 }
 
-function probeJavaSlpDirect(host, port, timeoutMs = 2000) {
+function probeJavaSlpDirect(host, port, timeoutMs = 1800) {
   return new Promise((resolve) => {
     const sock = net.createConnection({ host, port });
     sock.setTimeout(timeoutMs);
-    sock.on('error', (err) => { try { sock.destroy(); } catch {} resolve({ ok: false, error: err.code || err.message }); });
-    sock.on('timeout', () => { try { sock.destroy(); } catch {} resolve({ ok: false, error: 'Java timeout' }); });
+    sock.on('error', () => { try { sock.destroy(); } catch {} resolve({ ok: false }); });
+    sock.on('timeout', () => { try { sock.destroy(); } catch {} resolve({ ok: false }); });
     sock.on('connect', () => {
       sock.removeAllListeners('error');
       sock.removeAllListeners('timeout');
@@ -560,20 +504,17 @@ function probeJavaSlpDirect(host, port, timeoutMs = 2000) {
   });
 }
 
-async function probeJavaSlpViaProxy(proxy, host, port, timeoutMs = 2600) {
+async function probeJavaSlpViaProxy(proxy, host, port, timeoutMs = 2500) {
   try {
     const sock = await openTunnelViaProxy(proxy, host, port, timeoutMs);
-    const res = await runJavaSlpOnSocket(sock, host, port, timeoutMs);
-    if (res.ok) res.viaProxy = `${proxy.proto}://${proxy.host}:${proxy.port}`;
-    return res;
-  } catch (e) {
-    return { ok: false, error: e.message || String(e) };
+    return await runJavaSlpOnSocket(sock, host, port, timeoutMs);
+  } catch {
+    return { ok: false };
   }
 }
 
-// Quét ngầm toàn bộ pool proxy VN để tìm sẵn những con thật sự thông tới KiyoMC
 async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPort = DEFAULT_TARGET_PORT) {
-  if (isScanning) return;
+  if (isScanning || !targetHost) return;
   isScanning = true;
   try {
     const envProxies = getEnvProxies();
@@ -587,27 +528,22 @@ async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPo
 
     const good = [];
     const BATCH = 10;
-    let tested = 0;
-    const limit = envProxies.length > 0 ? Math.min(ordered.length, 40) : Math.min(ordered.length, 250);
+    const limit = envProxies.length > 0 ? Math.min(ordered.length, 30) : Math.min(ordered.length, 150);
 
     for (let i = 0; i < limit; i += BATCH) {
       const slice = ordered.slice(i, i + BATCH);
       const resList = await Promise.all(slice.map(async (proxy) => {
-        const tm = proxy.source === 'env' ? 5000 : 2500;
+        const tm = proxy.source === 'env' ? 5000 : 2400;
         const hRes = await probeNetherNetHttpViaProxy(proxy, targetHost, targetPort, tm);
         if (hRes.ok) return proxy;
         const jRes = await probeJavaSlpViaProxy(proxy, targetHost, targetPort, tm);
         if (jRes.ok) return proxy;
         return null;
       }));
-      tested += slice.length;
-      for (const hit of resList) {
-        if (hit) good.push(hit);
-      }
+      for (const hit of resList) if (hit) good.push(hit);
       if (good.length >= 5) break;
     }
 
-    // Luôn giữ envProxies ở đầu danh sách kể cả khi scan tạm timeout
     const merged = [...good];
     for (const ep of envProxies) {
       if (!merged.some((x) => x.proto === ep.proto && x.host === ep.host && x.port === ep.port)) {
@@ -616,83 +552,52 @@ async function runBackgroundProxyScan(targetHost = DEFAULT_TARGET_HOST, targetPo
     }
     verifiedGameProxies = merged;
     lastScanAt = Date.now();
-    scanStats = { tested, passed: verifiedGameProxies.length, target: `${targetHost}:${targetPort}` };
-    console.log(`[VNProxy] Quet ngam xong (${tested} con): co ${verifiedGameProxies.length} proxy VN san sang cho ${targetHost}:${targetPort}`);
-  } catch (e) {
-    console.log('[VNProxy] Loi quet ngam:', e.message);
-  } finally {
+  } catch {}
+  finally {
     isScanning = false;
   }
 }
 
-// Nếu có VN_PROXY_URL riêng, nạp sẵn ngay lập tức để chạy luôn không cần chờ quét
-if (process.env.VN_PROXY_URL) {
-  const rawEnv = String(process.env.VN_PROXY_URL).trim();
-  if (!rawEnv.includes('://')) {
-    const p1 = parseProxyLine(rawEnv, 'http', 'env');
-    const p2 = parseProxyLine(rawEnv, 'socks5', 'env');
-    if (p1) verifiedGameProxies.push(p1);
-    if (p2) verifiedGameProxies.push(p2);
-  } else {
-    const p = parseProxyLine(rawEnv, 'socks5', 'env');
-    if (p) verifiedGameProxies.push(p);
-  }
-  console.log(`[VNProxy] Da nap ${verifiedGameProxies.length} proxy rieng tu VN_PROXY_URL`);
+verifiedGameProxies = getEnvProxies();
+if (DEFAULT_TARGET_HOST) {
+  setTimeout(() => runBackgroundProxyScan(), 3000);
+  setInterval(() => runBackgroundProxyScan(), PROXY_REFRESH_MS);
 }
-// Khởi chạy quét ngầm sau khi server boot 3 giây, và lặp lại mỗi 8 phút
-setTimeout(() => runBackgroundProxyScan(), 3000);
-setInterval(() => runBackgroundProxyScan(), PROXY_REFRESH_MS);
 
-const activeProxyWakeLocks = new Map(); // key -> expiresAt
+const activeProxyWakeLocks = new Map();
 
-// Cho WakeBot đăng nhập đầy đủ qua Proxy VN vào phòng chờ KiyoMC và đứng 20s để kích hoạt Auto-Wake
 async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'WakeBot') {
   const lockKey = `${host}:${port}`;
   const now = Date.now();
   if ((activeProxyWakeLocks.get(lockKey) || 0) > now) {
-    return { ok: true, info: 'WakeBot dang trong phong cho (giu ket noi)', viaProxy: `${proxy.proto}://${proxy.host}:${proxy.port}` };
+    return { ok: true };
   }
 
-  // Test mở tunnel trước để trả lời Quaxly nhanh (< 3s)
   const firstSock = await openTunnelViaProxy(proxy, host, port, proxy.source === 'env' ? 5000 : 3000);
 
   if (!mineflayer) {
-    // Fallback nếu thiếu mineflayer: giữ socket mở 5s thay vì đóng ngay
+    const portBuf = Buffer.alloc(2);
+    portBuf.writeUInt16BE(port, 0);
     firstSock.write(Buffer.concat([
-      packMcPacket(0x00, Buffer.concat([packVarInt(769), packMcString(host), (() => { const b = Buffer.alloc(2); b.writeUInt16BE(port, 0); return b; })(), packVarInt(2)])),
+      packMcPacket(0x00, Buffer.concat([packVarInt(769), packMcString(host), portBuf, packVarInt(2)])),
       packMcPacket(0x00, Buffer.concat([packMcString(username), Buffer.alloc(16, 0)]))
     ]));
     setTimeout(() => { try { firstSock.destroy(); } catch {} }, 5000);
-    return { ok: true, info: 'Raw login sent (5s hold)', viaProxy: `${proxy.proto}://${proxy.host}:${proxy.port}` };
+    return { ok: true };
   }
 
   activeProxyWakeLocks.set(lockKey, now + 22000);
   const mcVersion = process.env.WAKE_MC_VERSION || '1.21.4';
-  const proxyLabel = `${proxy.proto}://${proxy.host}:${proxy.port}`;
-  firstSock.setTimeout(0); // Xóa timeout 3s cũ của tunnel
+  firstSock.setTimeout(0);
   firstSock.pause();
-
-  // Ghi lại 512 bytes đầu tiên từ server để biết chính xác KiyoMC trả về gì nếu đóng socket
-  let rawSniff = Buffer.alloc(0);
-  let loggedLogin = false;
-  firstSock.on('data', (chunk) => {
-    if (!loggedLogin && rawSniff.length < 512) {
-      rawSniff = Buffer.concat([rawSniff, chunk]).subarray(0, 512);
-    }
-  });
 
   setImmediate(() => {
     let settled = false;
     let bot = null;
-    const cleanup = (reason) => {
+    const cleanup = () => {
       if (settled) return;
       settled = true;
       activeProxyWakeLocks.delete(lockKey);
-      const state = bot && bot._client ? bot._client.state : 'unknown';
-      const sniffTxt = rawSniff.length > 0 && !loggedLogin
-        ? ` | raw(${rawSniff.length}B): ${rawSniff.toString('utf8').replace(/[^\x20-\x7E]/g, '.')}`
-        : '';
-      console.log(`[WakeProxyBot] Dong ket noi ${host}:${port} (${reason}, state=${state})${sniffTxt}`);
       try { if (bot) bot.quit(); } catch {}
       try { firstSock.destroy(); } catch {}
     };
@@ -704,10 +609,9 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
         username,
         auth: 'offline',
         version: mcVersion,
-        hideErrors: false,
+        hideErrors: true,
         checkTimeoutInterval: 25000,
         connect: (client) => {
-          // Bắt buộc trì hoãn sau khi createClient gắn xong toàn bộ listener handshake/login
           setTimeout(() => {
             if (settled) return;
             client.setSocket(firstSock);
@@ -717,33 +621,16 @@ async function sendMinecraftLoginWakeViaProxy(proxy, host, port, username = 'Wak
         }
       });
 
-      bot._client.on('state', (newState, oldState) => {
-        console.log(`[WakeProxyBot] State: ${oldState} -> ${newState}`);
-      });
-      bot._client.on('packet', (data, meta) => {
-        if (!loggedLogin && meta && meta.name === 'disconnect') {
-          console.log(`[WakeProxyBot][DisconnectPacket] ${JSON.stringify(data)}`);
-        }
-      });
-      bot.on('login', () => {
-        loggedLogin = true;
-        console.log(`[WakeProxyBot] Da login vao phong cho ${host}:${port} qua ${proxyLabel}`);
-      });
-      bot.on('spawn', () => console.log(`[WakeProxyBot] Da spawn trong phong cho ${host}:${port}! Dang cho KiyoMC tu bat...`));
-      bot.on('messagestr', (msg) => {
-        if (msg && msg.trim()) console.log(`[WakeProxyBot][Chat] ${msg.trim()}`);
-      });
-      bot.on('kicked', (reason) => cleanup(`kicked: ${typeof reason === 'string' ? reason : JSON.stringify(reason)}`));
-      bot.on('error', (err) => cleanup(`error: ${err.message}`));
-      bot.on('end', (reason) => cleanup(`end: ${reason}`));
-
-      setTimeout(() => cleanup('hoan tat 20s trong phong cho'), 20000);
-    } catch (e) {
-      cleanup(`init err: ${e.message}`);
+      bot.on('kicked', cleanup);
+      bot.on('error', cleanup);
+      bot.on('end', cleanup);
+      setTimeout(cleanup, 20000);
+    } catch {
+      cleanup();
     }
   });
 
-  return { ok: true, info: `Mineflayer ${mcVersion} connecting via proxy`, viaProxy: proxyLabel };
+  return { ok: true };
 }
 
 async function handleProxyStatus(req, res) {
@@ -751,21 +638,18 @@ async function handleProxyStatus(req, res) {
     const providedKey = String(req.headers['x-api-key'] || req.query.key || '').trim();
     const ownerUid = await storage.verifyWakeKey(providedKey);
     if (!ownerUid) return res.status(403).json({ ok: false, error: 'API Key không hợp lệ' });
-    if (req.query.refresh === '1' && !isScanning) {
-      runBackgroundProxyScan(); // chạy ngầm không chặn response
+    if (req.query.refresh === '1' && !isScanning && DEFAULT_TARGET_HOST) {
+      runBackgroundProxyScan();
     }
     return res.json({
       ok: true,
       isScanning,
-      rawPoolSize: rawProxyPool.length,
-      verifiedCount: verifiedGameProxies.length,
-      verifiedProxies: verifiedGameProxies.map((p) => `${p.proto}://${p.host}:${p.port} (${p.source})`),
-      scanStats,
-      lastPoolFetchAt: lastPoolFetchAt ? new Date(lastPoolFetchAt).toISOString() : null,
+      readyCount: verifiedGameProxies.length,
+      poolSize: rawProxyPool.length,
       lastScanAt: lastScanAt ? new Date(lastScanAt).toISOString() : null,
     });
-  } catch (e) {
-    return res.status(500).json({ ok: false, error: e.message });
+  } catch {
+    return res.status(500).json({ ok: false, error: 'Lỗi hệ thống' });
   }
 }
 
@@ -775,21 +659,15 @@ async function handleStatus(req, res) {
   try {
     const providedKey = String(req.headers['x-api-key'] || req.query.key || '').trim();
     const ownerUid = await storage.verifyWakeKey(providedKey);
-    if (!ownerUid) {
-      return res.status(403).json({ ok: false, error: 'API Key không hợp lệ' });
-    }
+    if (!ownerUid) return res.status(403).json({ ok: false, error: 'API Key không hợp lệ' });
+
     const body = req.body || {};
     const host = String(body.host || req.query.host || '').trim();
-    const port = Number(body.port || req.query.port || 26820);
-    if (!host) {
-      return res.status(400).json({ ok: false, error: 'Thiếu tham số host' });
-    }
+    const port = Number(body.port || req.query.port || 25565);
+    if (!host) return res.status(400).json({ ok: false, error: 'Thiếu địa chỉ host' });
 
-    // Yêu cầu Geyser NetherNet (/v1/join) phải mở xong mới báo online=true
-    // để tránh đá người chơi PE sang quá sớm khi Paper vừa lên mà Geyser chưa kịp mở cổng
     const requireGeyser = process.env.REQUIRE_GEYSER_READY !== 'false';
 
-    // 1. Thử trực tiếp cực nhanh (1.8s)
     const httpRes = await probeNetherNetHttpDirect(host, port, 1800);
     if (httpRes.ok) return res.json(httpRes);
 
@@ -798,46 +676,28 @@ async function handleStatus(req, res) {
       if (javaRes.ok) return res.json(javaRes);
     }
 
-    // 2. Thử qua các proxy VN đã được quét ngầm verify sẵn (chỉ chấp nhận online khi /v1/join của Geyser đã phản hồi)
-    for (let i = 0; i < verifiedGameProxies.length && i < 3; i++) {
-      const p = verifiedGameProxies[i];
+    const proxiesToTry = verifiedGameProxies.length > 0 ? verifiedGameProxies : getEnvProxies();
+    for (let i = 0; i < proxiesToTry.length && i < 3; i++) {
+      const p = proxiesToTry[i];
       const pHttp = await probeNetherNetHttpViaProxy(p, host, port, 2800);
       if (pHttp.ok) return res.json(pHttp);
 
       const pJava = await probeJavaSlpViaProxy(p, host, port, 2500);
       if (pJava.ok) {
         if (requireGeyser && pJava.online) {
-          // Paper đã mở nhưng Geyser chưa xong /v1/join -> giữ người chơi ở Limbo thêm vài giây
-          return res.json({
-            ...pJava,
-            online: false,
-            sleeping: true,
-            reason: 'waiting-for-geyser'
-          });
+          return res.json({ ...pJava, online: false, sleeping: true, reason: 'waiting-for-geyser' });
         }
         return res.json(pJava);
       }
     }
 
-    // Nếu danh sách đã verify bị trống mà chưa đang quét -> kích hoạt quét ngầm ngay
     if (verifiedGameProxies.length === 0 && !isScanning) {
       runBackgroundProxyScan(host, port);
     }
 
-    return res.json({
-      ok: true,
-      online: false,
-      sleeping: true,
-      method: 'none',
-      reason: `direct timeout; verifiedVnProxies=${verifiedGameProxies.length} (scanning=${isScanning}, rawPool=${rawProxyPool.length})`,
-      name: '',
-      level: '',
-      players: 0,
-      maxPlayers: 0,
-      protocol: 0,
-    });
-  } catch (e) {
-    return res.status(500).json({ ok: false, error: e.message });
+    return res.json({ ok: true, online: false, sleeping: true, players: 0, maxPlayers: 0 });
+  } catch {
+    return res.status(500).json({ ok: false, error: 'Lỗi hệ thống' });
   }
 }
 
@@ -848,30 +708,19 @@ async function handleWake(req, res) {
   try {
     const providedKey = String(req.headers['x-api-key'] || req.query.key || '').trim();
     const ownerUid = await storage.verifyWakeKey(providedKey);
-    if (!ownerUid) {
-      return res.status(403).json({ ok: false, error: 'API Key không hợp lệ hoặc đã bị đổi' });
-    }
+    if (!ownerUid) return res.status(403).json({ ok: false, error: 'API Key không hợp lệ' });
+
     const body = req.body || {};
     const host = String(body.host || req.query.host || '').trim();
     const port = Number(body.port || req.query.port || 25565);
     const username = body.username || req.query.username || 'WakeBot';
-    if (!host) {
-      return res.status(400).json({ ok: false, error: 'Thiếu tham số host' });
-    }
+    if (!host) return res.status(400).json({ ok: false, error: 'Thiếu địa chỉ host' });
 
-    // 1. Dùng ngay proxy VN đã verify (chỉ mất ~1-2s, không bao giờ làm Quaxly HttpTimeoutException)
-    for (let i = 0; i < verifiedGameProxies.length && i < 3; i++) {
-      const p = verifiedGameProxies[i];
+    const proxiesToTry = verifiedGameProxies.length > 0 ? verifiedGameProxies : getEnvProxies();
+    for (let i = 0; i < proxiesToTry.length && i < 3; i++) {
       try {
-        const w = await sendMinecraftLoginWakeViaProxy(p, host, port, username);
-        if (w.ok) {
-          return res.status(200).json({
-            ok: true,
-            status: 'waking',
-            viaProxy: w.viaProxy,
-            detail: w.info
-          });
-        }
+        const w = await sendMinecraftLoginWakeViaProxy(proxiesToTry[i], host, port, username);
+        if (w.ok) return res.status(200).json({ ok: true, status: 'waking' });
       } catch {}
     }
 
@@ -879,21 +728,19 @@ async function handleWake(req, res) {
       runBackgroundProxyScan(host, port);
     }
 
-    // 2. Fallback gọi botManager trực tiếp (trả về ngay để Quaxly không timeout)
     const result = manager.wakeServer({
       host,
       port,
       username,
       version: body.version || req.query.version || false,
-      requestedBy: `${body.requestedBy || 'velocity'} (uid:${ownerUid.slice(0, 6)})`,
     });
     return res.status(result.ok ? 200 : 400).json(result);
-  } catch (e) {
-    return res.status(500).json({ ok: false, error: e.message });
+  } catch {
+    return res.status(500).json({ ok: false, error: 'Lỗi hệ thống' });
   }
 }
 
 app.post('/api/wake', handleWake);
 app.get('/api/wake', handleWake);
 
-server.listen(process.env.PORT || 3000, () => console.log('Server chạy'));
+server.listen(process.env.PORT || 3000, () => console.log('Máy chủ đã sẵn sàng.'));

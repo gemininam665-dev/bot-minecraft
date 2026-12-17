@@ -1,16 +1,19 @@
-# Bot Minecraft
+# Bot Minecraft (Java & Bedrock)
 
-Web điều khiển bot Minecraft (Mineflayer), người dùng đăng nhập Google (Firebase) và tự viết script JavaScript cho bot. Dữ liệu lưu trên Disk 1GB.
+Nền tảng web điều khiển tối đa 3 bot Minecraft (hỗ trợ cả **Java** và **Bedrock**) theo thời gian thực, lưu trữ bằng Cloud Firestore và đăng nhập Google (Firebase).
 
-## Cài Firebase
-1. Firebase Console → tạo project → Authentication → bật **Google**; thêm domain Render vào *Authorized domains*.
-2. Project settings → General → Web app → copy config → biến `FIREBASE_WEB_CONFIG` (JSON một dòng).
-3. Project settings → Service accounts → Generate key → dán toàn bộ JSON vào `FIREBASE_SERVICE_ACCOUNT`.
+## Biến môi trường bắt buộc
+- `FIREBASE_WEB_CONFIG`: JSON cấu hình Firebase Web App.
+- `FIREBASE_SERVICE_ACCOUNT`: JSON Service Account từ Firebase Console.
 
-## Deploy Render
-New → Blueprint (dùng `render.yaml`) hoặc Web Service: Build `npm install`, Start `npm start`.
-Thêm Disk: mount `/data`, 1GB; đặt `DATA_DIR=/data` và 2 biến Firebase ở trên.
+## Biến môi trường tùy chọn
+- `VN_PROXY_URL`: Proxy hỗ trợ Wake/Status API (định dạng `IP:PORT:USER:PASS` hoặc `socks5://...`).
+- `DEFAULT_TARGET_HOST`, `DEFAULT_TARGET_PORT`: Địa chỉ mặc định nếu muốn quét sẵn proxy.
+- `WAKE_MC_VERSION`: Phiên bản Minecraft cho WakeBot (mặc định `1.21.4`).
+- `REQUIRE_GEYSER_READY`: Đặt `false` nếu không cần chờ Geyser trước khi báo online.
+- `USER_QUOTA_MB`: Dung lượng script tối đa mỗi người dùng (mặc định `50`).
 
-## Script người dùng
-Có sẵn: `bot`, `log()`, `sleep(ms)`, `goals`, `Movements`, `setTimeout/setInterval`.
-> Lưu ý: `vm` của Node không phải sandbox an toàn tuyệt đối; nên giới hạn người dùng tin cậy hoặc chạy bot trong worker/container riêng nếu mở công khai.
+## Deploy trên Render
+- Build command: `npm install`
+- Start command: `npm start`
+- Thêm domain Render vào **Firebase Authentication → Authorized domains**.
