@@ -43,6 +43,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex-shrink:0}
 .dot.online{background:var(--primary);box-shadow:0 0 8px var(--primary)}
 .dot.connecting{background:var(--warn);animation:pulse 1s infinite}
+.ed-tag{font-size:10px;font-weight:700;padding:1px 5px;border-radius:5px;background:rgba(99,102,241,.18);color:#a5b4fc;letter-spacing:.3px}
+.ed-tag.java{background:rgba(34,197,94,.15);color:#86efac}
 @keyframes pulse{50%{opacity:.35}}
 
 .shell{display:flex;flex:1;min-height:0}
@@ -68,6 +70,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .field label{font-size:11.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
 .input{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:14px;outline:none}
 .input:focus{border-color:var(--primary)}
+select.input{cursor:pointer}
+.hint-box{font-size:12px;color:#a5b4fc;background:rgba(99,102,241,.1);border:1px solid rgba(99,102,241,.25);border-radius:10px;padding:9px 12px;margin-bottom:12px;line-height:1.45}
+.pwd-row{display:flex;gap:8px;align-items:center}
 
 .btn-row{display:flex;gap:8px;flex-wrap:wrap}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:none;border-radius:11px;padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer;transition:.12s}
@@ -81,6 +86,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 /* Toggle Switches */
 .toggle-row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)}
 .toggle-row:last-child{border-bottom:none}
+.toggle-row.dimmed,.dimmed{opacity:.45;pointer-events:none}
 .toggle-info b{display:block;font-size:14px}
 .toggle-info span{font-size:12px;color:var(--muted)}
 .switch{position:relative;width:44px;height:24px;flex-shrink:0}
@@ -145,7 +151,7 @@ button,input,select,textarea{font:inherit;color:inherit}
   <div class="auth-card">
     <div class="logo-badge">🤖</div>
     <h1>Bot Minecraft Studio</h1>
-    <p>Quản lý tối đa 3 bot Mineflayer (hỗ trợ tới 26.3), tự lập trình JS và lưu trữ đám mây 1GB miễn phí.</p>
+    <p>Quản lý tối đa 3 bot Minecraft (Java &amp; Bedrock), chạy script JS và lưu trữ 1GB.</p>
     <button id="btnLogin" class="btn-google">
       <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.9 6.1C12.4 13.5 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.5-.8-3-.8-4.6s.3-3.1.8-4.6l-7.9-6.1C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.8 2.2-8.3 2.2-6.3 0-11.6-4-13.5-9.9l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
       Đăng nhập với Google
@@ -167,60 +173,89 @@ button,input,select,textarea{font:inherit;color:inherit}
   </header>
 
   <div class="slot-bar">
-    <button class="slot-btn active" data-slot="1"><span id="dot-1" class="dot"></span>Bot 1</button>
-    <button class="slot-btn" data-slot="2"><span id="dot-2" class="dot"></span>Bot 2</button>
-    <button class="slot-btn" data-slot="3"><span id="dot-3" class="dot"></span>Bot 3</button>
+    <button class="slot-btn active" data-slot="1"><span id="dot-1" class="dot"></span>Bot 1<span id="ed-1" class="ed-tag java">JE</span></button>
+    <button class="slot-btn" data-slot="2"><span id="dot-2" class="dot"></span>Bot 2<span id="ed-2" class="ed-tag java">JE</span></button>
+    <button class="slot-btn" data-slot="3"><span id="dot-3" class="dot"></span>Bot 3<span id="ed-3" class="ed-tag java">JE</span></button>
   </div>
 
   <div class="shell">
     <aside class="sidebar">
-      <button class="nav-item active" data-tab="bot">🎮 Kết nối & Trạng thái</button>
-      <button class="nav-item" data-tab="control">🕹️ Điều khiển & Túi đồ</button>
+      <button class="nav-item active" data-tab="bot">🎮 Kết nối &amp; Trạng thái</button>
+      <button class="nav-item" data-tab="control">🕹️ Điều khiển &amp; Túi đồ</button>
       <button class="nav-item" data-tab="script">💻 Lập trình Script</button>
-      <button class="nav-item" data-tab="console">📟 Nhật ký & Chat</button>
-      <button class="nav-item" data-tab="storage">☁️ Kho lưu trữ 1GB</button>
+      <button class="nav-item" data-tab="console">📟 Nhật ký &amp; Chat</button>
+      <button class="nav-item" data-tab="storage">☁️ Kho lưu trữ</button>
     </aside>
 
     <main class="main">
       <!-- TAB 1: BOT CONNECTION & LIVE STATUS -->
       <section id="tab-bot" class="tab-panel active">
         <div class="section-title">Kết nối <span class="slot-label">Bot 1</span></div>
-        <div class="section-sub">Cấu hình được lưu riêng theo Gmail của bạn trên Firebase.</div>
+        <div class="section-sub">Cấu hình được lưu riêng theo tài khoản của bạn.</div>
         <div class="card">
           <div class="grid2">
-            <div class="field"><label>Địa chỉ Server (IP / Domain)</label><input id="host" class="input" placeholder="vd: play.example.com"></div>
+            <div class="field">
+              <label>Nền tảng</label>
+              <select id="edition" class="input">
+                <option value="java">Java Edition</option>
+                <option value="bedrock">Bedrock Edition</option>
+              </select>
+            </div>
+            <div class="field hide" id="bedrockAuthField">
+              <label>Xác thực Bedrock</label>
+              <select id="bedrockAuth" class="input">
+                <option value="offline">Offline (Crack / Geyser)</option>
+                <option value="xbox">Microsoft / Xbox</option>
+              </select>
+            </div>
+          </div>
+          <div id="bedrockHint" class="hint-box hide">
+            Chọn <b>Microsoft / Xbox</b> nếu server yêu cầu xác thực Xbox; mã đăng nhập sẽ hiển thị trong tab Nhật ký.
+          </div>
+          <div class="grid2">
+            <div class="field"><label>Địa chỉ Server</label><input id="host" class="input" placeholder="vd: play.example.com"></div>
             <div class="field"><label>Cổng (Port)</label><input id="port" class="input" type="number" value="25565"></div>
           </div>
           <div class="grid2">
-            <div class="field"><label>Tên Bot trong game</label><input id="username" class="input" value="BotMC_1"></div>
+            <div class="field"><label>Tên Bot</label><input id="username" class="input" value="BotMC_1"></div>
             <div class="field">
-              <label>Phiên bản Minecraft</label>
-              <input id="version" class="input" list="mc-versions" placeholder="Để trống = tự động (vd: 26.3)">
-              <datalist id="mc-versions">
+              <label>Phiên bản</label>
+              <input id="version" class="input" list="mc-versions-java" placeholder="Để trống = tự động (vd: 26.3)">
+              <datalist id="mc-versions-java">
                 <option value="26.3"><option value="26.2"><option value="26.1">
-                <option value="1.21.1"><option value="1.20.4"><option value="1.20.1">
+                <option value="1.21.4"><option value="1.21.1"><option value="1.20.4"><option value="1.20.1">
                 <option value="1.19.4"><option value="1.16.5"><option value="1.12.2"><option value="1.8.9">
+              </datalist>
+              <datalist id="mc-versions-bedrock">
+                <option value="1.26.70"><option value="1.26.45">
+                <option value="1.21.130"><option value="1.21.93"><option value="1.21.80"><option value="1.21.50">
               </datalist>
             </div>
           </div>
-          <div class="field"><label>Mật khẩu /login tự động (server crack, tùy chọn)</label><input id="loginPassword" class="input" type="password" placeholder="Để trống nếu không cần /login"></div>
+          <div class="field">
+            <label>Mật khẩu /login (tùy chọn)</label>
+            <div class="pwd-row">
+              <input id="loginPassword" class="input" type="password" autocomplete="new-password" placeholder="Để trống nếu không cần /login">
+              <button id="btnClearPwd" class="btn-icon hide" type="button" style="white-space:nowrap;color:#fca5a5">Xóa</button>
+            </div>
+          </div>
           <div class="toggle-row" style="margin-bottom:12px">
-            <div class="toggle-info"><b>Tự động kết nối lại (Auto-Reconnect)</b><span>Tự vào lại sau 5 giây nếu bị kick hoặc mất mạng</span></div>
+            <div class="toggle-info"><b>Tự động kết nối lại</b><span>Tự vào lại sau 5 giây nếu mất kết nối</span></div>
             <label class="switch"><input id="autoReconnect" type="checkbox"><span class="slider"></span></label>
           </div>
           <div class="btn-row">
             <button id="start" class="btn btn-primary btn-flex">▶ Chạy Bot</button>
             <button id="stop" class="btn btn-danger btn-flex" disabled>■ Dừng Bot</button>
-            <button id="saveBot" class="btn btn-secondary">💾 Lưu</button>
+            <button id="saveBot" class="btn btn-secondary">Lưu</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title"><span>📊 Trạng thái trực tiếp</span><span id="statState" style="font-size:12px;color:var(--muted)">Offline</span></div>
+          <div class="card-title"><span>Trạng thái trực tiếp</span><span id="statState" style="font-size:12px;color:var(--muted)">Offline</span></div>
           <div class="grid3">
-            <div class="stat-box"><div class="stat-lbl">Máu ❤️</div><div id="statHealth" class="stat-val">--</div></div>
-            <div class="stat-box"><div class="stat-lbl">Độ đói 🍗</div><div id="statFood" class="stat-val">--</div></div>
-            <div class="stat-box"><div class="stat-lbl">Tọa độ 📍</div><div id="statPos" class="stat-val" style="font-size:13px">--</div></div>
+            <div class="stat-box"><div class="stat-lbl">Máu</div><div id="statHealth" class="stat-val">--</div></div>
+            <div class="stat-box"><div class="stat-lbl">Độ đói</div><div id="statFood" class="stat-val">--</div></div>
+            <div class="stat-box"><div class="stat-lbl">Tọa độ</div><div id="statPos" class="stat-val" style="font-size:13px">--</div></div>
           </div>
           <div style="margin-top:12px;font-size:12px;color:var(--muted)">Người chơi online (<span id="playerCount">0</span>):</div>
           <div id="playerList" class="player-chips"><span class="pchip" style="color:var(--muted)">Chưa kết nối</span></div>
@@ -228,17 +263,17 @@ button,input,select,textarea{font:inherit;color:inherit}
 
         <div class="card" style="margin-top:14px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-            <div style="font-weight:700;font-size:14px">🔑 Wake API Key (Đánh thức Server tự động)</div>
-            <span style="font-size:11px;color:var(--muted)">Riêng tư theo tài khoản Google</span>
+            <div style="font-weight:700;font-size:14px">Wake API Key</div>
+            <span style="font-size:11px;color:var(--muted)">Riêng tư theo tài khoản</span>
           </div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:8px">
-            Dùng cho plugin Velocity (<code>AlmerrWakeBridge</code>): dán URL <code id="wakeEndpointTxt"></code> và API Key bên dưới.
+            Endpoint: <code id="wakeEndpointTxt"></code>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <input id="wakeKeyInput" type="password" readonly placeholder="Chưa có key — bấm Tạo Key mới" style="flex:1;min-width:180px;font-family:monospace" />
-            <button id="btnToggleWakeKey" class="btn-icon" type="button">👁️ Hiện</button>
-            <button id="btnCopyWakeKey" class="btn-icon" type="button">📋 Copy</button>
-            <button id="btnRotateWakeKey" class="btn-icon" type="button">🔄 Tạo / Đổi Key</button>
+            <input id="wakeKeyInput" class="input" type="password" readonly placeholder="Chưa có key — bấm Tạo / Đổi Key" style="flex:1;min-width:180px;font-family:monospace" />
+            <button id="btnToggleWakeKey" class="btn-icon" type="button">Hiện</button>
+            <button id="btnCopyWakeKey" class="btn-icon" type="button">Copy</button>
+            <button id="btnRotateWakeKey" class="btn-icon" type="button">Tạo / Đổi Key</button>
           </div>
         </div>
       </section>
@@ -246,30 +281,34 @@ button,input,select,textarea{font:inherit;color:inherit}
       <!-- TAB 2: NO-CODE FEATURES, MOVEMENT & INVENTORY -->
       <section id="tab-control" class="tab-panel">
         <div class="section-title">Điều khiển <span class="slot-label">Bot 1</span></div>
-        <div class="section-sub">Bật/tắt tiện ích không cần code, di chuyển và quản lý túi đồ.</div>
+        <div class="section-sub">Bật/tắt tiện ích, di chuyển và quản lý túi đồ.</div>
+
+        <div id="bedrockControlNote" class="hint-box hide">
+          Chế độ Bedrock hỗ trợ Auto-AFK, di chuyển cơ bản và chat/script.
+        </div>
 
         <div class="card">
-          <div class="card-title">⚡ Tiện ích bấm nút (Không cần code)</div>
+          <div class="card-title">Tiện ích tự động</div>
           <div class="toggle-row">
-            <div class="toggle-info"><b>Auto-AFK</b><span>Tự nhảy & xoay góc nhìn mỗi 12 giây chống kick AFK</span></div>
+            <div class="toggle-info"><b>Auto-AFK</b><span>Tự nhảy và xoay góc nhìn chống kick AFK</span></div>
             <label class="switch"><input id="fAutoAfk" type="checkbox"><span class="slider"></span></label>
           </div>
-          <div class="toggle-row">
-            <div class="toggle-info"><b>Tự ăn (Auto-Eat)</b><span>Tự lấy thức ăn trong túi ăn khi độ đói &lt; 16</span></div>
+          <div class="toggle-row" id="rowAutoEat">
+            <div class="toggle-info"><b>Tự ăn (Auto-Eat)</b><span>Tự dùng thức ăn khi độ đói &lt; 16 (Java)</span></div>
             <label class="switch"><input id="fAutoEat" type="checkbox"><span class="slider"></span></label>
           </div>
-          <div class="toggle-row">
-            <div class="toggle-info"><b>Tự đánh quái (Auto-Attack)</b><span>Tự động đánh quái vật thù địch ở gần</span></div>
+          <div class="toggle-row" id="rowAutoAttack">
+            <div class="toggle-info"><b>Tự đánh quái (Auto-Attack)</b><span>Tự đánh quái vật thù địch ở gần (Java)</span></div>
             <label class="switch"><input id="fAutoAttack" type="checkbox"><span class="slider"></span></label>
           </div>
-          <div style="display:flex;gap:8px;margin-top:12px">
-            <input id="fFollow" class="input" placeholder="Tên người chơi để đi theo (để trống = tắt)">
+          <div id="rowFollow" style="display:flex;gap:8px;margin-top:12px">
+            <input id="fFollow" class="input" placeholder="Tên người chơi để đi theo (Java, để trống = tắt)">
             <button id="btnFollow" class="btn btn-primary">Áp dụng</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-title">🕹️ Di chuyển (Nhấn giữ để đi)</div>
+          <div class="card-title">Di chuyển (Nhấn giữ để đi)</div>
           <div class="dpad">
             <div></div><button class="dpad-btn" data-move="forward">▲</button><div></div>
             <button class="dpad-btn" data-move="left">◀</button>
@@ -280,7 +319,7 @@ button,input,select,textarea{font:inherit;color:inherit}
         </div>
 
         <div class="card">
-          <div class="card-title">🎒 Túi đồ của Bot</div>
+          <div class="card-title">Túi đồ của Bot</div>
           <div id="invGrid" class="inv-grid"><div style="color:var(--muted);font-size:13px">Túi đồ trống hoặc bot chưa online.</div></div>
         </div>
       </section>
@@ -292,13 +331,13 @@ button,input,select,textarea{font:inherit;color:inherit}
         <div class="card">
           <div class="btn-row" style="margin-bottom:10px">
             <input id="fname" class="input" style="flex:1;min-width:140px" value="main.js" placeholder="ten_script.js">
-            <button id="save" class="btn btn-primary">💾 Lưu</button>
+            <button id="save" class="btn btn-primary">Lưu</button>
             <button id="runFromEditor" class="btn btn-secondary">▶ Chạy</button>
           </div>
           <div class="chips">
             <button class="chip" data-tpl="greet">Mẫu: Chào hỏi</button>
             <button class="chip" data-tpl="afk">Mẫu: Anti-AFK</button>
-            <button class="chip" data-tpl="follow">Mẫu: Đi theo</button>
+            <button class="chip" data-tpl="follow">Mẫu: Đi theo (Java)</button>
           </div>
           <textarea id="code" class="editor" spellcheck="false">bot.chat('Xin chào mọi người!');
 bot.on('chat', (u, m) => {
@@ -312,7 +351,7 @@ bot.on('chat', (u, m) => {
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <div>
             <div class="section-title">Nhật ký <span class="slot-label">Bot 1</span></div>
-            <div class="section-sub" style="margin-bottom:0">Xem log và gửi chat/lệnh trực tiếp cho bot.</div>
+            <div class="section-sub" style="margin-bottom:0">Xem log và gửi chat hoặc lệnh trực tiếp.</div>
           </div>
           <button id="clearLog" class="btn-icon">Xóa log</button>
         </div>
@@ -327,16 +366,16 @@ bot.on('chat', (u, m) => {
 
       <!-- TAB 5: STORAGE -->
       <section id="tab-storage" class="tab-panel">
-        <div class="section-title">Kho lưu trữ Cloud (1GB)</div>
-        <div class="section-sub">Dữ liệu script được lưu riêng theo tài khoản trên Firebase Firestore.</div>
+        <div class="section-title">Kho lưu trữ (1GB)</div>
+        <div class="section-sub">Script được lưu riêng theo tài khoản của bạn.</div>
         <div class="card">
           <div style="display:flex;justify-content:space-between;font-size:13px"><span>Dung lượng của bạn</span><strong id="userUsage">0 MB / 50 MB</strong></div>
           <div class="bar-wrap"><div id="userBar" class="bar-fill"></div></div>
-          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:10px"><span>Tổng kho chung (1GB)</span><span id="totalUsage">0 MB / 1024 MB</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:10px"><span>Tổng dung lượng chung</span><span id="totalUsage">0 MB / 1024 MB</span></div>
           <div class="bar-wrap"><div id="totalBar" class="bar-fill"></div></div>
         </div>
         <div class="card">
-          <div class="card-title">Danh sách Script đã lưu</div>
+          <div class="card-title">Danh sách Script</div>
           <div id="fileList" class="file-list"><div style="color:var(--muted);font-size:13px">Chưa có script nào được lưu.</div></div>
         </div>
       </section>
@@ -348,7 +387,7 @@ bot.on('chat', (u, m) => {
     <button class="bnav-btn" data-tab="control"><span class="ico">🕹️</span>Điều khiển</button>
     <button class="bnav-btn" data-tab="script"><span class="ico">💻</span>Script</button>
     <button class="bnav-btn" data-tab="console"><span class="ico">📟</span>Nhật ký</button>
-    <button class="bnav-btn" data-tab="storage"><span class="ico">☁️</span>Kho 1GB</button>
+    <button class="bnav-btn" data-tab="storage"><span class="ico">☁️</span>Kho</button>
   </nav>
 </div>
 
@@ -383,17 +422,60 @@ function switchTab(name) {
 }
 document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
 
+function applyEditionUI(autoPort = false) {
+  const isBedrock = $('edition').value === 'bedrock';
+  $('bedrockAuthField').classList.toggle('hide', !isBedrock);
+  $('bedrockHint').classList.toggle('hide', !isBedrock);
+  $('bedrockControlNote').classList.toggle('hide', !isBedrock);
+  $('rowAutoEat').classList.toggle('dimmed', isBedrock);
+  $('rowAutoAttack').classList.toggle('dimmed', isBedrock);
+  $('rowFollow').classList.toggle('dimmed', isBedrock);
+
+  const verInput = $('version');
+  verInput.setAttribute('list', isBedrock ? 'mc-versions-bedrock' : 'mc-versions-java');
+  verInput.placeholder = isBedrock ? 'Để trống = tự động (vd: 1.26.70)' : 'Để trống = tự động (vd: 26.3)';
+
+  if (autoPort) {
+    const curPort = Number($('port').value);
+    if (isBedrock && (!curPort || curPort === 25565)) $('port').value = 19132;
+    else if (!isBedrock && (!curPort || curPort === 19132)) $('port').value = 25565;
+  }
+}
+
+$('edition').onchange = () => {
+  applyEditionUI(true);
+  updateSlotBadges();
+};
+
+function updateSlotBadges() {
+  for (const s of ['1', '2', '3']) {
+    const ed = (s === activeSlot) ? $('edition').value : (botConfigs[s]?.edition || 'java');
+    const tag = $('ed-' + s);
+    if (!tag) continue;
+    tag.textContent = ed === 'bedrock' ? 'BE' : 'JE';
+    tag.className = 'ed-tag' + (ed === 'bedrock' ? '' : ' java');
+  }
+}
+
 function renderSlot() {
   document.querySelectorAll('.slot-btn').forEach((b) => b.classList.toggle('active', b.dataset.slot === activeSlot));
   document.querySelectorAll('.slot-label').forEach((el) => el.textContent = 'Bot ' + activeSlot);
 
   const c = botConfigs[activeSlot] || {};
+  const edition = c.edition === 'bedrock' ? 'bedrock' : 'java';
+  $('edition').value = edition;
+  $('bedrockAuth').value = c.bedrockAuth === 'xbox' ? 'xbox' : 'offline';
   $('host').value = c.host || '';
-  $('port').value = c.port || 25565;
+  $('port').value = c.port || (edition === 'bedrock' ? 19132 : 25565);
   $('username').value = c.username || ('BotMC_' + activeSlot);
   $('version').value = c.version || '';
-  $('loginPassword').value = c.loginPassword || '';
+  $('loginPassword').value = '';
+  $('loginPassword').placeholder = c.hasLoginPassword ? 'Đã lưu mật khẩu (nhập mới để đổi)' : 'Để trống nếu không cần /login';
+  $('btnClearPwd').classList.toggle('hide', !c.hasLoginPassword);
   $('autoReconnect').checked = !!c.autoReconnect;
+
+  applyEditionUI(false);
+  updateSlotBadges();
 
   const f = botFeatures[activeSlot];
   $('fAutoAfk').checked = !!f.autoAfk;
@@ -412,9 +494,10 @@ function renderStatusUI() {
     $('dot-' + s).className = 'dot ' + (st === 'online' ? 'online' : st === 'connecting' ? 'connecting' : '');
   }
   const st = botStatuses[activeSlot];
-  $('statState').textContent = st === 'online' ? '🟢 Online' : st === 'connecting' ? '🟡 Đang kết nối...' : '⚪ Offline';
+  $('statState').textContent = st === 'online' ? 'Online' : st === 'connecting' ? 'Đang kết nối...' : 'Offline';
+  $('statState').style.color = st === 'online' ? 'var(--primary)' : st === 'connecting' ? 'var(--warn)' : 'var(--muted)';
   $('start').disabled = (st === 'connecting' || st === 'online');
-  $('start').textContent = st === 'connecting' ? '⏳ Đang kết nối...' : st === 'online' ? '✅ Đang chạy' : '▶ Chạy Bot';
+  $('start').textContent = st === 'connecting' ? 'Đang kết nối...' : st === 'online' ? 'Đang chạy' : '▶ Chạy Bot';
   $('stop').disabled = (st === 'offline');
 }
 
@@ -423,9 +506,12 @@ function renderLogsUI() {
   box.innerHTML = '';
   for (const item of botLogs[activeSlot]) {
     const div = document.createElement('div');
-    const cls = item.text.includes('Lỗi') || item.text.includes('❌') ? 'log-err' : item.text.includes('✅') ? 'log-ok' : '';
+    const cls = /lỗi|thất bại|bị ngắt|bị kick/i.test(item.text) ? 'log-err' : /đã vào|thành công|đã gửi|đã bật/i.test(item.text) ? 'log-ok' : '';
     div.className = 'log-line ' + cls;
-    div.innerHTML = `<span class="log-time">[${item.time}]</span>`;
+    const ts = document.createElement('span');
+    ts.className = 'log-time';
+    ts.textContent = `[${item.time}]`;
+    div.appendChild(ts);
     div.appendChild(document.createTextNode(item.text));
     box.appendChild(div);
   }
@@ -443,26 +529,63 @@ function renderTelemetryUI() {
     $('invGrid').innerHTML = '<div style="color:var(--muted);font-size:13px">Túi đồ trống hoặc bot chưa online.</div>';
     return;
   }
-  $('statHealth').textContent = `${t.health}/20`;
-  $('statFood').textContent = `${t.food}/20`;
+  $('statHealth').textContent = t.health != null ? `${t.health}/20` : '--';
+  $('statFood').textContent = t.food != null ? `${t.food}/20` : '--';
   $('statPos').textContent = t.pos ? `${t.pos.x}, ${t.pos.y}, ${t.pos.z}` : '--';
-  $('playerCount').textContent = t.players.length;
-  $('playerList').innerHTML = t.players.length
-    ? t.players.map((p) => `<span class="pchip">${p}</span>`).join('')
-    : '<span class="pchip" style="color:var(--muted)">Không có ai</span>';
+
+  const players = Array.isArray(t.players) ? t.players : [];
+  $('playerCount').textContent = players.length;
+  const pList = $('playerList');
+  pList.innerHTML = '';
+  if (!players.length) {
+    pList.innerHTML = '<span class="pchip" style="color:var(--muted)">Không có ai</span>';
+  } else {
+    players.forEach((p) => {
+      const chip = document.createElement('span');
+      chip.className = 'pchip';
+      chip.textContent = p;
+      pList.appendChild(chip);
+    });
+  }
 
   const inv = $('invGrid');
-  if (!t.inventory.length) {
+  if (t.edition === 'bedrock') {
+    inv.innerHTML = '<div style="color:var(--muted);font-size:13px">Túi đồ chưa hỗ trợ trên Bedrock.</div>';
+    return;
+  }
+  const items = Array.isArray(t.inventory) ? t.inventory : [];
+  if (!items.length) {
     inv.innerHTML = '<div style="color:var(--muted);font-size:13px">Túi đồ đang trống.</div>';
   } else {
     inv.innerHTML = '';
-    t.inventory.forEach((it) => {
+    items.forEach((it) => {
       const card = document.createElement('div');
       card.className = 'inv-item';
-      card.innerHTML = `<div class="inv-name">${it.name} <span style="color:var(--primary)">x${it.count}</span></div><div class="btn-row"><button class="btn-icon" style="flex:1">Cầm</button><button class="btn-icon" style="flex:1;color:#f87171">Thả</button></div>`;
-      const [bEquip, bDrop] = card.querySelectorAll('button');
+      const nameDiv = document.createElement('div');
+      nameDiv.className = 'inv-name';
+      nameDiv.textContent = it.name + ' ';
+      const cnt = document.createElement('span');
+      cnt.style.color = 'var(--primary)';
+      cnt.textContent = 'x' + it.count;
+      nameDiv.appendChild(cnt);
+
+      const btnRow = document.createElement('div');
+      btnRow.className = 'btn-row';
+      const bEquip = document.createElement('button');
+      bEquip.className = 'btn-icon';
+      bEquip.style.flex = '1';
+      bEquip.textContent = 'Cầm';
       bEquip.onclick = () => { socket.emit('inventory', { slot: activeSlot, type: 'equip', itemSlot: it.slot }); toast('Đã cầm ' + it.name); };
+
+      const bDrop = document.createElement('button');
+      bDrop.className = 'btn-icon';
+      bDrop.style.flex = '1';
+      bDrop.style.color = '#f87171';
+      bDrop.textContent = 'Thả';
       bDrop.onclick = () => { socket.emit('inventory', { slot: activeSlot, type: 'drop', itemSlot: it.slot }); toast('Đã thả ' + it.name); };
+
+      btnRow.append(bEquip, bDrop);
+      card.append(nameDiv, btnRow);
       inv.appendChild(card);
     });
   }
@@ -478,7 +601,7 @@ const TEMPLATES = {
 };
 document.querySelectorAll('[data-tpl]').forEach((c) => c.onclick = () => { $('code').value = TEMPLATES[c.dataset.tpl]; toast('Đã nạp mẫu script'); });
 
-// Firebase Auth (Persistent)
+// Auth
 const cfg = await (await fetch('/api/config')).json();
 const auth = getAuth(initializeApp(cfg));
 await setPersistence(auth, browserLocalPersistence);
@@ -501,7 +624,7 @@ async function loadUserBots() {
     const data = await api('bots');
     for (const s of ['1', '2', '3']) botConfigs[s] = data[s] || {};
     renderSlot();
-  } catch (e) { toast('❌ ' + e.message); }
+  } catch (e) { toast(e.message); }
 }
 
 async function refreshStorage() {
@@ -518,22 +641,38 @@ async function refreshStorage() {
     files.forEach((f) => {
       const row = document.createElement('div');
       row.className = 'file-item';
-      row.innerHTML = `<span style="font-family:monospace;font-size:13px">📄 ${f}</span><div class="btn-row"><button class="btn-icon">Mở</button><button class="btn-icon" style="color:#f87171">Xóa</button></div>`;
-      const [btnOpen, btnDel] = row.querySelectorAll('button');
+      const label = document.createElement('span');
+      label.style.fontFamily = 'monospace';
+      label.style.fontSize = '13px';
+      label.textContent = f;
+
+      const actions = document.createElement('div');
+      actions.className = 'btn-row';
+      const btnOpen = document.createElement('button');
+      btnOpen.className = 'btn-icon';
+      btnOpen.textContent = 'Mở';
       btnOpen.onclick = async () => {
         try { $('code').value = (await api('scripts/' + f)).content; $('fname').value = f; switchTab('script'); toast('Đã mở ' + f); }
-        catch (e) { toast('❌ ' + e.message); }
+        catch (e) { toast(e.message); }
       };
+
+      const btnDel = document.createElement('button');
+      btnDel.className = 'btn-icon';
+      btnDel.style.color = '#f87171';
+      btnDel.textContent = 'Xóa';
       btnDel.onclick = async () => {
         try { await api('scripts/' + f, 'DELETE'); toast('Đã xóa ' + f); refreshStorage(); }
-        catch (e) { toast('❌ ' + e.message); }
+        catch (e) { toast(e.message); }
       };
+
+      actions.append(btnOpen, btnDel);
+      row.append(label, actions);
       list.appendChild(row);
     });
-  } catch (e) { toast('❌ ' + e.message); }
+  } catch (e) { toast(e.message); }
 }
 
-$('btnLogin').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => toast('❌ ' + e.message));
+$('btnLogin').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => toast(e.message));
 $('btnLogout').onclick = () => signOut(auth);
 
 onAuthStateChanged(auth, (user) => {
@@ -590,29 +729,33 @@ $('btnToggleWakeKey').onclick = () => {
   const inp = $('wakeKeyInput');
   const show = inp.type === 'password';
   inp.type = show ? 'text' : 'password';
-  $('btnToggleWakeKey').textContent = show ? '🙈 Ẩn' : '👁️ Hiện';
+  $('btnToggleWakeKey').textContent = show ? 'Ẩn' : 'Hiện';
 };
 $('btnCopyWakeKey').onclick = async () => {
   const v = $('wakeKeyInput').value;
-  if (!v) return toast('⚠️ Chưa có API Key, hãy bấm Tạo Key trước');
-  try { await navigator.clipboard.writeText(v); toast('✅ Đã copy Wake API Key'); }
-  catch { $('wakeKeyInput').type = 'text'; $('wakeKeyInput').select(); document.execCommand('copy'); toast('✅ Đã copy Wake API Key'); }
+  if (!v) return toast('Chưa có API Key, hãy tạo key trước');
+  try { await navigator.clipboard.writeText(v); toast('Đã sao chép API Key'); }
+  catch { $('wakeKeyInput').type = 'text'; $('wakeKeyInput').select(); document.execCommand('copy'); toast('Đã sao chép API Key'); }
 };
 $('btnRotateWakeKey').onclick = async () => {
-  if ($('wakeKeyInput').value && !confirm('Đổi API Key mới sẽ làm Key cũ ngừng hoạt động. Tiếp tục?')) return;
+  if ($('wakeKeyInput').value && !confirm('Đổi API Key mới sẽ vô hiệu hóa key cũ. Tiếp tục?')) return;
   try {
     const d = await api('wake-key/rotate', 'POST');
     $('wakeKeyInput').value = d.key || '';
     $('wakeKeyInput').type = 'text';
-    $('btnToggleWakeKey').textContent = '🙈 Ẩn';
-    toast('✅ Đã tạo Wake API Key mới!');
-  } catch (e) { toast('❌ ' + e.message); }
+    $('btnToggleWakeKey').textContent = 'Ẩn';
+    toast('Đã tạo API Key mới');
+  } catch (e) { toast(e.message); }
 };
 
 function readFormConfig() {
+  const edition = $('edition').value === 'bedrock' ? 'bedrock' : 'java';
+  const defaultPort = edition === 'bedrock' ? 19132 : 25565;
   return {
+    edition,
+    bedrockAuth: $('bedrockAuth').value === 'xbox' ? 'xbox' : 'offline',
     host: $('host').value.trim(),
-    port: Number($('port').value) || 25565,
+    port: Number($('port').value) || defaultPort,
     username: $('username').value.trim() || ('BotMC_' + activeSlot),
     version: $('version').value.trim(),
     loginPassword: $('loginPassword').value,
@@ -620,20 +763,28 @@ function readFormConfig() {
   };
 }
 
-async function saveCurrentBot(silent = false) {
+async function saveCurrentBot(silent = false, clearPassword = false) {
   const cfgData = readFormConfig();
-  botConfigs[activeSlot] = cfgData;
+  const prevHasPwd = !!botConfigs[activeSlot]?.hasLoginPassword;
+  const payload = clearPassword ? { ...cfgData, loginPassword: '', clearPassword: true } : cfgData;
   try {
-    await api('bots/' + activeSlot, 'PUT', cfgData);
-    if (!silent) toast('✅ Đã lưu cấu hình Bot ' + activeSlot);
-  } catch (e) { if (!silent) toast('❌ ' + e.message); }
+    const saved = await api('bots/' + activeSlot, 'PUT', payload);
+    const hasLoginPassword = clearPassword ? false : (cfgData.loginPassword.length > 0 || prevHasPwd);
+    botConfigs[activeSlot] = { ...saved, hasLoginPassword };
+    $('loginPassword').value = '';
+    $('loginPassword').placeholder = hasLoginPassword ? 'Đã lưu mật khẩu (nhập mới để đổi)' : 'Để trống nếu không cần /login';
+    $('btnClearPwd').classList.toggle('hide', !hasLoginPassword);
+    updateSlotBadges();
+    if (!silent) toast(clearPassword ? 'Đã xóa mật khẩu Bot ' + activeSlot : 'Đã lưu cấu hình Bot ' + activeSlot);
+  } catch (e) { if (!silent) toast(e.message); }
 }
-$('saveBot').onclick = () => saveCurrentBot(false);
+$('saveBot').onclick = () => saveCurrentBot(false, false);
+$('btnClearPwd').onclick = () => saveCurrentBot(false, true);
 
 function startBot() {
   const cfgData = readFormConfig();
-  if (!cfgData.host) { toast('⚠️ Vui lòng nhập địa chỉ server'); switchTab('bot'); return; }
-  saveCurrentBot(true);
+  if (!cfgData.host) { toast('Vui lòng nhập địa chỉ server'); switchTab('bot'); return; }
+  saveCurrentBot(true, false);
   botStatuses[activeSlot] = 'connecting';
   renderStatusUI();
   socket.emit('start', { slot: activeSlot, ...cfgData, features: botFeatures[activeSlot], script: $('code').value });
@@ -679,11 +830,11 @@ $('chatInput').onkeydown = (e) => { if (e.key === 'Enter') sendChat(); };
 // Script Save
 $('save').onclick = async () => {
   let name = $('fname').value.trim();
-  if (!name) return toast('⚠️ Nhập tên file (vd: main.js)');
+  if (!name) return toast('Nhập tên file (vd: main.js)');
   if (!name.endsWith('.js')) name += '.js';
   $('fname').value = name;
-  try { await api('scripts/' + name, 'PUT', { content: $('code').value }); toast('✅ Đã lưu ' + name); refreshStorage(); }
-  catch (e) { toast('❌ ' + e.message); }
+  try { await api('scripts/' + name, 'PUT', { content: $('code').value }); toast('Đã lưu ' + name); refreshStorage(); }
+  catch (e) { toast(e.message); }
 };
 </script>
 </body>
