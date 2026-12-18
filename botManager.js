@@ -58,7 +58,7 @@ function startBedrockBot(uid, s, k, opts, script, emit) {
     port,
     username,
     offline,
-    raknetBackend: process.env.BEDROCK_RAKNET_BACKEND || 'raknet-node',
+    raknetBackend: process.env.BEDROCK_RAKNET_BACKEND || 'jsp-raknet',
     connectTimeout: 12000,
     onMsaCode: (data) => {
       if (data?.verification_uri && data?.user_code) {
